@@ -159,6 +159,8 @@ front again.
   `%LOCALAPPDATA%\walkie\overlay`, shown behind the panel and **deleted when the overlay closes**.
   It is still, not live: the game keeps running behind it.
 - While it is open, F14-F19 and the DualSense buttons act even though Orca is not in front.
+- Tried with Minecraft in a window, in borderless full screen and in its own F11 full screen: the
+  overlay draws over all three and gives the game its focus back on close.
 - **Windows and borderless full screen** work. A game in true **exclusive full screen** cannot be
   drawn over by any other window: the key then falls back to bringing Orca forward. Use a window or
   borderless full screen.

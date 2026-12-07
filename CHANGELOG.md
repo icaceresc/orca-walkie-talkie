@@ -10,6 +10,8 @@ An overlay over other apps.
   button return to the app. The picture is deleted when the overlay closes.
 - New setting **Open key with another app in front** (overlay, or bring Orca forward as before).
 - A game in true exclusive full screen cannot be drawn over; the key then brings Orca forward.
+- Tried with Minecraft (window, borderless, F11 full screen). Edge is started so that it keeps
+  painting while a game covers the screen, and the picture behind the card is a little lighter.
 
 ## 1.0.3
 

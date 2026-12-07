@@ -164,6 +164,8 @@ y estás de nuevo en el juego, con su ventana otra vez al frente.
   `%LOCALAPPDATA%\walkie\overlay`, se muestra detrás del panel y **se borra al cerrar la capa**.
   Es fija, no en vivo: el juego sigue corriendo atrás.
 - Mientras está abierta, F14-F19 y los botones del DualSense actúan aunque Orca no esté al frente.
+- Probada con Minecraft en ventana, en pantalla completa sin bordes y en su propio F11: la capa se
+  dibuja encima de las tres y devuelve el foco al juego al cerrar.
 - Funciona con **ventana y pantalla completa sin bordes**. Un juego en **pantalla completa
   exclusiva** no admite que otra ventana se dibuje encima: ahí la tecla vuelve a traer Orca al
   frente. Usá ventana o pantalla completa sin bordes.
