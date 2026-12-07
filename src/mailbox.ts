@@ -1,0 +1,563 @@
+/**
+ * The reply mailbox: one owner for the mailbox terminal, the questions waiting for an answer,
+ * the answers and the dedicated chats. No Orca imports; the CLI and storage come in as ports.
+ *
+ * - Everything that must survive a restart lives in one journal. Every change goes through
+ *   `commit`: one at a time, on a copy, written whole, and made current only once written (or,
+ *   for changes that already happened outside, such as a send the CLI accepted, kept in memory
+ *   and written with the next commit).
+ * - Opening and retiring the mailbox run one at a time; a close finishes by handle identity and
+ *   is forgotten only when the CLI says the terminal is closed or gone.
+ * - Mail is read with `check --peek --wait` (not marked), journaled, then marked with a plain
+ *   `check`; a restart in between reads it again and skips what the journal has seen.
+ *   Known limitation: the plain `check` marks the whole unread batch, so mail that arrives between
+ *   the peek and that check is marked before it is journaled. It is journaled right after; only a
+ *   crash in that gap loses it. The CLI gives no way to mark just the peeked mail.
+ * - A bot's answer that matches nothing yet (its send has not returned) is held for a while and
+ *   matched when the send registers its messageId.
+ * - After dispose nothing new starts and nothing is written; dispose waits (bounded) for a
+ *   consuming check already under way to be journaled.
+ */
+import type { Mail } from './bots.ts'
+
+export type MailboxCli = {
+  createMailbox(): Promise<string>
+  closeMailbox(handle: string): Promise<'closed' | 'gone'>
+  send(request: { from: string; bot: string; subject: string; body: string; chat?: string }): Promise<string>
+  peek(handle: string, waitMs: number, signal?: AbortSignal): Promise<Mail[]>
+  consume(handle: string): Promise<Mail[]>
+}
+export type StorePort = { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> }
+export type Timer = { cancel(): void }
+
+export type ChatMode = 'home' | 'dedicated'
+export type PendingRequest = {
+  bot: string
+  at: number
+  /** The mailbox it was sent from; its answer can only arrive there. */
+  mailbox: string
+  chatMode: ChatMode
+  /** The chat it went to, when known (a dedicated chat id); null for the Home Chat or a new chat. */
+  chatId: string | null
+}
+export type StoredAnswer = { text: string; subject: string; at: number; messageId: string }
+export type Journal = {
+  v: 1
+  handle: string | null
+  /** Mailboxes retired but not yet confirmed closed. */
+  closing: string[]
+  pending: Record<string, PendingRequest>
+  held: { mail: Mail; at: number }[]
+  /** Mail ids already handled (bounded). */
+  seen: string[]
+  answers: Record<string, StoredAnswer>
+  chats: Record<string, string>
+}
+
+export const JOURNAL_KEY = 'journal'
+/** A question with no answer after this long is given up. */
+export const ANSWER_TIMEOUT_MS = 15 * 60_000
+/** The mailbox stays open this long after the last answer, then closes. */
+export const MAILBOX_GRACE_MS = 30_000
+/** An answer that matches no question yet is kept this long, and at most HOLD_MAX of them. */
+export const HOLD_MS = 10 * 60_000
+export const HOLD_MAX = 20
+/** Longest answer text kept, shown or journaled. */
+export const MAX_TEXT = 20_000
+/** How long dispose waits for work already under way. */
+export const DISPOSE_WAIT_MS = 3_000
+const SEEN_MAX = 200
+const PEEK_WAIT_MS = 60_000
+const CLOSE_ATTEMPTS = 3
+
+export type MailboxEvents = {
+  answer(bot: string, answer: StoredAnswer): void
+  expired(bot: string, reason: string): void
+  changed(): void
+}
+
+export type MailboxDeps = {
+  cli: MailboxCli
+  store: StorePort
+  events: MailboxEvents
+  log?: (message: string) => void
+  now?: () => number
+  setTimer?: (fn: () => void, ms: number) => Timer
+  /** Waits between retries; tests pass an instant one. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
+}
+
+const emptyJournal = (): Journal => ({ v: 1, handle: null, closing: [], pending: {}, held: [], seen: [], answers: {}, chats: {} })
+
+const realTimer = (fn: () => void, ms: number): Timer => {
+  const t = setTimeout(fn, ms)
+  t.unref?.()
+  return { cancel: () => clearTimeout(t) }
+}
+
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve()
+    const timer = setTimeout(done, ms)
+    function done() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    signal?.addEventListener('abort', done, { once: true })
+  })
+}
+
+/** `promise`, or nothing after `ms` (real time). */
+function bounded(promise: Promise<unknown>, ms: number): Promise<unknown> {
+  return Promise.race([promise.catch(() => {}), new Promise((r) => setTimeout(r, ms).unref?.())])
+}
+
+const sameBot = (a: string | null, b: string) => !!a && a.toLowerCase() === b.toLowerCase()
+const capMail = (m: Mail): Mail => (m.text.length > MAX_TEXT ? { ...m, text: m.text.slice(0, MAX_TEXT) } : m)
+
+export class ShuttingDown extends Error {
+  code = 'shutting_down'
+  constructor() {
+    super('Orca Walkie is restarting; try again')
+  }
+}
+
+export class Mailbox {
+  private j: Journal = emptyJournal()
+  private readonly cli: MailboxCli
+  private readonly store: StorePort
+  private readonly events: MailboxEvents
+  private readonly log: (message: string) => void
+  private readonly now: () => number
+  private readonly setTimer: (fn: () => void, ms: number) => Timer
+  private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
+  private lifecycle: Promise<unknown> = Promise.resolve()
+  private commits: Promise<unknown> = Promise.resolve()
+  private readonly closingNow = new Set<string>()
+  /** Bots with a `--chat new` send under way (no messageId yet). */
+  private readonly newChatSends = new Set<string>()
+  private inflight = 0
+  /** Sends under way (from the CLI call to the journaled receipt); dispose drains them. */
+  private readonly asks = new Set<Promise<unknown>>()
+  /** A consuming check's batch: already marked handled by Orca, not yet journaled. Never dropped. */
+  private unjournaled: Mail[] = []
+  private waiting: Promise<void> | null = null
+  private waitAbort: AbortController | null = null
+  private closeTimer: Timer | null = null
+  private loaded = false
+  private ready: Promise<void> = Promise.resolve()
+  /** No new CLI work starts. */
+  private stopping = false
+  /** Nothing is written any more. */
+  private dead = false
+
+  constructor(deps: MailboxDeps) {
+    this.cli = deps.cli
+    this.store = deps.store
+    this.events = deps.events
+    this.log = deps.log ?? (() => {})
+    this.now = deps.now ?? Date.now
+    this.setTimer = deps.setTimer ?? realTimer
+    this.sleep = deps.sleep ?? sleep
+  }
+
+  // ------------------------------------------------------------------ reading
+
+  get answers(): Readonly<Record<string, StoredAnswer>> {
+    return this.j.answers
+  }
+
+  get chats(): Readonly<Record<string, string>> {
+    return this.j.chats
+  }
+
+  get handle(): string | null {
+    return this.j.handle
+  }
+
+  pendingBots(): string[] {
+    return [...new Set(Object.values(this.j.pending).map((p) => p.bot))]
+  }
+
+  /** A question to a new dedicated chat of `bot` has not been answered yet (its chat is unknown). */
+  awaitingNewChat(bot: string): boolean {
+    if (this.newChatSends.has(bot)) return true
+    return Object.values(this.j.pending).some((p) => p.bot === bot && p.chatMode === 'dedicated' && !p.chatId)
+  }
+
+  /** A copy of the journal, for tests and diagnostics. */
+  snapshot(): Journal {
+    return structuredClone(this.j)
+  }
+
+  // ------------------------------------------------------------------ journal
+
+  /**
+   * One journal change at a time: `change` runs on a copy of the current journal, the copy is
+   * written, then it becomes current. When the write fails, `keep` decides: true keeps the change
+   * in memory (it is written with the next commit), false drops it and rejects.
+   */
+  private commit<T>(change: (j: Journal) => T, keep: boolean): Promise<T> {
+    const run = async () => {
+      const next = structuredClone(this.j)
+      const result = change(next)
+      if (this.dead) {
+        if (keep) this.j = next
+        return result
+      }
+      try {
+        await this.store.set(JOURNAL_KEY, next)
+      } catch (error) {
+        this.log(`journal write failed: ${(error as Error).message}`)
+        if (!keep) throw error
+      }
+      this.j = next
+      return result
+    }
+    const done = this.commits.then(run, run)
+    this.commits = done.catch(() => {})
+    return done
+  }
+
+  // ------------------------------------------------------------------ lifecycle
+
+  /**
+   * Loads the journal, finishes closes, resumes waiting. A storage read that fails is not taken
+   * for "nothing stored": it is retried in the background and nothing is written until it works.
+   */
+  async load(): Promise<void> {
+    if (await this.tryLoad()) return
+    this.ready = (async () => {
+      for (let attempt = 1; !this.stopping; attempt++) {
+        await this.sleep(Math.min(30_000, 1_000 * 2 ** attempt))
+        if (!this.stopping && (await this.tryLoad())) return
+      }
+    })()
+  }
+
+  private async tryLoad(): Promise<boolean> {
+    let stored: unknown
+    try {
+      stored = await this.store.get(JOURNAL_KEY)
+    } catch (error) {
+      this.log(`journal read failed: ${(error as Error).message}`)
+      return false
+    }
+    const s = stored as Partial<Journal> | null
+    const j = s && typeof s === 'object' && s.v === 1 ? { ...emptyJournal(), ...s, v: 1 as const } : emptyJournal()
+    this.pruneHeld(j)
+    for (const a of Object.values(j.answers)) if (a.text.length > MAX_TEXT) a.text = a.text.slice(0, MAX_TEXT)
+    this.j = j
+    this.loaded = true
+    for (const handle of this.j.closing) void this.closeHandle(handle)
+    if (this.j.handle && Object.keys(this.j.pending).length) this.ensureWaiting()
+    else if (this.j.handle || Object.keys(this.j.pending).length) {
+      await this.expire(Object.keys(this.j.pending), 'The reply mailbox was lost while waiting.')
+      await this.lock(() => this.retire())
+    }
+    return true
+  }
+
+  /**
+   * Stops: nothing new starts, a consuming check already under way is journaled (waited for at
+   * most DISPOSE_WAIT_MS), an idle mailbox is closed, then nothing more is written. Questions still
+   * pending stay journaled with their open mailbox.
+   */
+  async dispose(): Promise<void> {
+    this.stopping = true
+    this.closeTimer?.cancel()
+    this.waitAbort?.abort()
+    // A consuming check or a send already issued finishes and is journaled (bounded).
+    await bounded(Promise.allSettled([this.waiting, ...this.asks]), DISPOSE_WAIT_MS)
+    if (this.unjournaled.length) this.log(`${this.unjournaled.length} handled mail not journaled at shutdown`)
+    if (this.loaded && !Object.keys(this.j.pending).length && this.inflight === 0) {
+      await bounded(this.lock(() => this.retire()), DISPOSE_WAIT_MS)
+    }
+    await bounded(this.commits, DISPOSE_WAIT_MS)
+    this.dead = true
+  }
+
+  /** Runs mailbox open/retire transitions one at a time. */
+  private lock<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.lifecycle.then(fn, fn)
+    this.lifecycle = next.catch(() => {})
+    return next
+  }
+
+  /** Under the lock: the open mailbox, opened (and journaled) first if needed. */
+  private async open(): Promise<string> {
+    if (this.j.handle) return this.j.handle
+    if (this.stopping) throw new ShuttingDown()
+    const handle = await this.cli.createMailbox()
+    if (this.dead) {
+      // Shut down meanwhile: nothing records this terminal, so close it now.
+      void this.cli.closeMailbox(handle).catch(() => {})
+      throw new ShuttingDown()
+    }
+    await this.commit((j) => void (j.handle = handle), true)
+    this.log(`mailbox opened: ${handle}`)
+    return handle
+  }
+
+  /** Under the lock: retires the open mailbox (only `expected`, when given) and closes it. */
+  private async retire(expected?: string): Promise<void> {
+    const handle = this.j.handle
+    if (!handle || (expected && handle !== expected)) return
+    await this.commit((j) => {
+      j.handle = null
+      if (!j.closing.includes(handle)) j.closing.push(handle)
+    }, true)
+    void this.closeHandle(handle)
+  }
+
+  /** Closes one retired mailbox, retrying a few times; forgets it once closed or gone. */
+  private async closeHandle(handle: string): Promise<void> {
+    if (this.closingNow.has(handle) || this.dead) return
+    this.closingNow.add(handle)
+    try {
+      for (let attempt = 1; attempt <= CLOSE_ATTEMPTS; attempt++) {
+        try {
+          const result = await this.cli.closeMailbox(handle)
+          this.log(result === 'closed' ? `mailbox closed: ${handle}` : `mailbox already gone: ${handle}`)
+          if (!this.dead) await this.commit((j) => void (j.closing = j.closing.filter((h) => h !== handle)), true)
+          return
+        } catch (error) {
+          this.log(`mailbox close failed (${handle}, try ${attempt}): ${(error as Error).message}`)
+          // Shutting down: the close stays journaled and the next start retries it.
+          if (this.stopping) return
+          if (attempt < CLOSE_ATTEMPTS) await this.sleep(1_000 * 2 ** (attempt - 1))
+        }
+      }
+    } finally {
+      this.closingNow.delete(handle)
+    }
+  }
+
+  private scheduleClose(): void {
+    this.closeTimer?.cancel()
+    this.closeTimer = null
+    if (this.stopping || this.inflight || Object.keys(this.j.pending).length || !this.j.handle) return
+    const handle = this.j.handle
+    this.closeTimer = this.setTimer(() => {
+      this.closeTimer = null
+      if (this.stopping || this.inflight || Object.keys(this.j.pending).length) return
+      void this.lock(() => this.retire(handle))
+    }, MAILBOX_GRACE_MS)
+  }
+
+  // ------------------------------------------------------------------ sending
+
+  /**
+   * Sends a question and registers it; answers its messageId. Once the CLI has accepted the
+   * send it is never repeated: if the journal write then fails, the question stays registered in
+   * memory (and is written with the next commit) and the answer is still awaited.
+   */
+  async ask(request: { bot: string; subject: string; body: string; chatMode: ChatMode; chatId: string | null }): Promise<string> {
+    if (this.stopping) throw new ShuttingDown()
+    const run = this.askTracked(request)
+    this.asks.add(run)
+    try {
+      return await run
+    } finally {
+      this.asks.delete(run)
+    }
+  }
+
+  private async askTracked(request: { bot: string; subject: string; body: string; chatMode: ChatMode; chatId: string | null }): Promise<string> {
+    await this.ready
+    if (!this.loaded) throw new Error('storage is not readable yet; try again')
+    const newChat = request.chatMode === 'dedicated' && !request.chatId
+    this.inflight++
+    if (newChat) this.newChatSends.add(request.bot)
+    this.closeTimer?.cancel()
+    this.closeTimer = null
+    try {
+      for (let attempt = 1; ; attempt++) {
+        const from = await this.lock(() => this.open())
+        if (this.stopping) throw new ShuttingDown()
+        let messageId: string
+        try {
+          messageId = await this.cli.send({
+            from,
+            bot: request.bot,
+            subject: request.subject,
+            body: request.body,
+            chat: request.chatMode === 'dedicated' ? (request.chatId ?? 'new') : undefined
+          })
+        } catch (error) {
+          const code = (error as { code?: string }).code ?? ''
+          if (attempt === 1 && !this.stopping && (code === 'no_active_sender_terminal' || code === 'terminal_handle_stale')) {
+            this.log(`mailbox ${from} is gone (${code}); opening a new one`)
+            const lost = Object.entries(this.j.pending).filter(([, p]) => p.mailbox === from).map(([id]) => id)
+            await this.expire(lost, 'The reply mailbox was closed before the answer came.')
+            await this.lock(() => this.retire(from))
+            continue
+          }
+          throw error
+        }
+        const pending: PendingRequest = { bot: request.bot, at: this.now(), mailbox: from, chatMode: request.chatMode, chatId: request.chatId }
+        const accepted = await this.commit((j) => {
+          j.pending[messageId] = pending
+          this.pruneHeld(j)
+          return this.reconcileHeld(j, messageId)
+        }, true)
+        if (!this.dead) for (const [bot, answer] of accepted) this.events.answer(bot, answer)
+        this.ensureWaiting()
+        return messageId
+      }
+    } finally {
+      this.inflight--
+      if (newChat) this.newChatSends.delete(request.bot)
+      this.scheduleClose()
+      this.events.changed()
+    }
+  }
+
+  // ------------------------------------------------------------------ answers
+
+  private ensureWaiting(): void {
+    if (this.waiting || this.stopping) return
+    const controller = new AbortController()
+    this.waitAbort = controller
+    this.waiting = this.waitLoop(controller.signal).finally(() => {
+      this.waiting = null
+      this.waitAbort = null
+      if (this.stopping) return
+      if (Object.keys(this.j.pending).length && this.j.handle) return this.ensureWaiting()
+      this.scheduleClose()
+      this.events.changed()
+    })
+  }
+
+  private async waitLoop(signal: AbortSignal): Promise<void> {
+    let failures = 0
+    while (!signal.aborted) {
+      await this.expireOld()
+      const handle = this.j.handle
+      if (!this.unjournaled.length && (!handle || !Object.keys(this.j.pending).length)) return
+      try {
+        // A consumed batch whose journal write failed is written first, before reading more.
+        if (this.unjournaled.length) {
+          await this.ingestConsumed()
+          failures = 0
+          continue
+        }
+        if (!handle) return
+        const mail = await this.cli.peek(handle, PEEK_WAIT_MS, signal)
+        if (signal.aborted) return
+        if (mail.length) {
+          // Journal first (a failed write throws here, so nothing is marked), then mark the batch
+          // handled and journal anything that came meanwhile (see the limitation above).
+          await this.ingest(mail)
+          // Shutting down: leave the batch unread for the next start rather than marking it now.
+          if (this.stopping || signal.aborted) return
+          this.unjournaled.push(...(await this.cli.consume(handle)))
+          await this.ingestConsumed()
+        }
+        failures = 0
+      } catch (error) {
+        if (signal.aborted) return
+        failures++
+        this.log(`mailbox read failed (${failures}): ${(error as Error).message}`)
+        await this.sleep(Math.min(60_000, 2_000 * 2 ** Math.min(failures - 1, 5)), signal)
+      }
+    }
+  }
+
+  /** Journals the consumed batch; it stays in memory until that write works. */
+  private async ingestConsumed(): Promise<void> {
+    await this.ingest(this.unjournaled)
+    this.unjournaled = []
+  }
+
+  /** Journals a batch: answers that match a question are accepted, others held or skipped. */
+  private async ingest(mail: Mail[]): Promise<void> {
+    if (!mail.some((m) => !this.j.seen.includes(m.messageId))) return
+    const accepted = await this.commit((j) => {
+      const out: [string, StoredAnswer][] = []
+      for (const m of mail) {
+        if (j.seen.includes(m.messageId)) continue
+        j.seen.push(m.messageId)
+        if (!m.isAnswer) {
+          this.log(`mail that is not a bot answer: ${m.messageId} "${m.subject}"`)
+          continue
+        }
+        const id = m.requestId ?? ''
+        const request = j.pending[id]
+        if (request && this.matches(m, request)) out.push(this.accept(j, id, request, m))
+        else {
+          j.held.push({ mail: capMail(m), at: this.now() })
+          this.log(`answer that matches no question yet: ${m.messageId} from ${m.bot} for ${m.requestId}`)
+        }
+      }
+      if (j.seen.length > SEEN_MAX) j.seen = j.seen.slice(-SEEN_MAX)
+      this.pruneHeld(j)
+      return out
+    }, false)
+    if (this.dead) return
+    for (const [bot, answer] of accepted) this.events.answer(bot, answer)
+    this.events.changed()
+  }
+
+  private matches(m: Mail, request: PendingRequest): boolean {
+    if (!sameBot(m.bot, request.bot)) return false
+    if (request.chatId && m.chatId !== request.chatId) return false
+    return true
+  }
+
+  private accept(j: Journal, id: string, request: PendingRequest, m: Mail): [string, StoredAnswer] {
+    delete j.pending[id]
+    const answer: StoredAnswer = { text: m.text.slice(0, MAX_TEXT), subject: m.subject, at: this.now(), messageId: m.messageId }
+    j.answers[request.bot] = answer
+    // A question sent to a new dedicated chat tells us that chat's id.
+    if (request.chatMode === 'dedicated' && !request.chatId && m.chatId) j.chats[request.bot] = m.chatId
+    return [request.bot, answer]
+  }
+
+  /** Accepts a held answer to a question that has just been registered. */
+  private reconcileHeld(j: Journal, id: string): [string, StoredAnswer][] {
+    const request = j.pending[id]
+    const at = j.held.findIndex((h) => h.mail.requestId === id && this.matches(h.mail, request))
+    if (at < 0) return []
+    const [held] = j.held.splice(at, 1)
+    return [this.accept(j, id, request, held.mail)]
+  }
+
+  /** Keeps held answers younger than HOLD_MS, at most HOLD_MAX (the newest). */
+  private pruneHeld(j: Journal): void {
+    const now = this.now()
+    j.held = j.held.filter((h) => now - h.at < HOLD_MS).slice(-HOLD_MAX)
+  }
+
+  /** Gives up the questions `ids` with `reason`. */
+  private async expire(ids: string[], reason: string | ((p: PendingRequest) => string)): Promise<void> {
+    if (!ids.length) return
+    const gone = await this.commit((j) => {
+      const out: PendingRequest[] = []
+      for (const id of ids) {
+        if (j.pending[id]) out.push(j.pending[id])
+        delete j.pending[id]
+      }
+      return out
+    }, true)
+    for (const p of gone) this.events.expired(p.bot, typeof reason === 'string' ? reason : reason(p))
+  }
+
+  /** Gives up questions past the deadline and forgets held answers past theirs. */
+  private async expireOld(): Promise<void> {
+    const now = this.now()
+    const late = Object.entries(this.j.pending).filter(([, p]) => now - p.at >= ANSWER_TIMEOUT_MS).map(([id]) => id)
+    await this.expire(late, (p) => `No answer from ${p.bot} after ${Math.round(ANSWER_TIMEOUT_MS / 60_000)} minutes.`)
+    if (this.j.held.some((h) => now - h.at >= HOLD_MS)) await this.commit((j) => this.pruneHeld(j), true)
+    if (late.length) this.events.changed()
+  }
+
+  // ------------------------------------------------------------------ chats
+
+  /** Forgets a dedicated chat the CLI no longer lists (or lists as closed, or as a Home Chat). */
+  async dropChat(bot: string): Promise<void> {
+    if (!(bot in this.j.chats)) return
+    await this.commit((j) => void delete j.chats[bot], true)
+  }
+}

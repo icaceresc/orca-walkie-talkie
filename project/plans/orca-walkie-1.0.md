@@ -1,0 +1,17 @@
+# Orca Walkie 1.0.0
+
+Objective: publish the plugin as open source under the name Orca Walkie (id `walkie`), version
+1.0.0, listed in Orca's community catalog.
+
+status: completed
+commits: authorized
+
+- [x] Rename the product everywhere (id, settings folder, helper, README, scripts): tsc 0, 188 unit tests pass
+- [x] One-time import of an earlier build's settings (`src/importer.ts`, fresh installs only): unit tests
+- [x] README in English and Spanish, MIT licence (plus LGPL-3.0-only for two files), notices (the two edge-tts derived files stay LGPL-3.0-only): `LICENSE`, `licenses/`, `THIRD_PARTY_NOTICES.md`
+- [x] Audit before publishing, three passes by a separate reviewer (secrets, personal data, binaries, catalog rules): findings fixed
+- [x] `orca plugin test`, `validate` and `check` pass; the plugin ran locally with its own id
+- [x] Single initial commit tagged `v1.0.0`, GitHub release, topic `orca-plugin` (the catalog lists a public repo that has the topic and a `vX.Y.Z` tag, no form)
+
+The catalog listing itself is automatic and outside this plan: check
+https://orca.dev/plugins/icaceresc/orca-walkie for its status.

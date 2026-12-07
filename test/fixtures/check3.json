@@ -1,0 +1,15 @@
+{
+  "argv": [
+    "orchestration",
+    "check",
+    "--terminal",
+    "term_aaaaaaaa-0000-4000-8000-000000000001",
+    "--wait",
+    "--timeout-ms",
+    "120000",
+    "--json"
+  ],
+  "code": 0,
+  "stdout": "{\"ok\":true,\"result\":{\"messages\":[]}}\n",
+  "stderr": "{\"_keepalive\":true,\"_heartbeat\":true,\"elapsedMs\":15015,\"deadlineMs\":120000}\n{\"_keepalive\":true,\"_heartbeat\":true,\"elapsedMs\":30027,\"deadlineMs\":120000}\n{\"_keepalive\":true,\"_heartbeat\":true,\"elapsedMs\":45040,\"deadlineMs\":120000}\n{\"_keepalive\":true,\"_heartbeat\":true,\"elapsedMs\":60055,\"deadlineMs\":120000}\n{\"_keepalive\":true,\"_heartbeat\":true,\"elapsedMs\":75069,\"deadlineMs\":120000}\n{\"_keepalive\":true,\""
+}

@@ -1,0 +1,15 @@
+{
+  "argv": [
+    "orchestration",
+    "check",
+    "--terminal",
+    "term_aaaaaaaa-0000-4000-8000-000000000001",
+    "--wait",
+    "--timeout-ms",
+    "240000",
+    "--json"
+  ],
+  "code": 0,
+  "stdout": "{\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg_000000000002\",\"type\":\"status\",\"from\":\"orca_session_id:aaaaaaaa-0000-4000-8000-000000000002\",\"subject\":\"Re: Walkie test 2\",\"body\":\"- **Pick one idea first:** a short sentence that still reads well when it is spoken aloud.\\n- **Keep one tone across answers:** same length and vocabulary, no jargon. A good reference: https://example.com/style-guide\\n\",\"payload\":{\"requestId\":\"msg_000000000003\",\"botAnswer\":{\"from\":\"Orion\",\"answers\":\"your question\",\"next\":\"Your owner already sees this answer on its card, so don't repeat, quote or summarize it. Finish the job with it. Write only what the card doesn't say: what you do next with it, or where it conflicts with your own work, in one line; with nothing new, just do the next step.\"}}}]}}\n",
+  "stderr": ""
+}

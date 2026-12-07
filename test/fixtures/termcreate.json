@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "terminal",
+    "create",
+    "--worktree",
+    "path:C:/src/app",
+    "--title",
+    "Orca Walkie mailbox",
+    "--shell",
+    "cmd.exe",
+    "--json"
+  ],
+  "code": 0,
+  "stdout": "{\n  \"id\": \"aaaaaaaa-0000-4000-8000-000000000006\",\n  \"ok\": true,\n  \"result\": {\n    \"terminal\": {\n      \"processId\": 4242,\n      \"handle\": \"term_aaaaaaaa-0000-4000-8000-000000000001\",\n      \"tabId\": \"aaaaaaaa-0000-4000-8000-000000000003\",\n      \"paneKey\": \"aaaaaaaa-0000-4000-8000-000000000003:aaaaaaaa-0000-4000-8000-000000000009\",\n      \"ptyId\": \"aaaaaaaa-0000-4000-8000-000000000004::C:/src/app@@00000001\",\n      \"worktreeId\": \"aaaaaaaa-0000-4000-8000-000000000004::C:/src/app\",\n      \"title\": \"Orca Walkie mailbox\",\n      \"executionHostId\": \"local\",\n      \"incarnationId\": \"aaaaaaaa-0000-4000-8000-000000000007\",\n      \"hostPlatform\": \"win32\",\n      \"surface\": \"visible\"\n    }\n  },\n  \"_meta\": {\n    \"runtimeId\": \"aaaaaaaa-0000-4000-8000-000000000005\"\n  }\n}\n",
+  "stderr": ""
+}

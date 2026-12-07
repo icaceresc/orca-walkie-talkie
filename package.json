@@ -1,0 +1,21 @@
+{
+  "name": "walkie",
+  "private": true,
+  "type": "module",
+  "description": "Orca plugin: talk to your Orca Bots with your voice and hear them answer.",
+  "version": "1.0.0",
+  "license": "MIT AND LGPL-3.0-only",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test \"test/unit/*.test.ts\"",
+    "test:plugin": "orca plugin test . --json",
+    "typecheck": "tsc -p .",
+    "validate": "orca plugin validate . --json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "~5.9.3"
+  }
+}

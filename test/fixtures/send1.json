@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "orchestration",
+    "send",
+    "--to",
+    "bot:Orion",
+    "--chat",
+    "new",
+    "--type",
+    "question",
+    "--subject",
+    "Walkie test",
+    "--body-file",
+    "-",
+    "--from",
+    "term_aaaaaaaa-0000-4000-8000-000000000001",
+    "--json"
+  ],
+  "code": 0,
+  "stdout": "{\"ok\":true,\"result\":{\"messageId\":\"msg_000000000001\",\"next\":\"Orion answers you by mail, which wakes you; your owner sees the answer on its card, so finish the job with it without repeating it.\"}}\n",
+  "stderr": ""
+}

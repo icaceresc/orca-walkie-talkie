@@ -1,0 +1,16 @@
+{
+  "note": "Synthetic from check1: a status row with payload.requestId but no payload.botAnswer.",
+  "argv": [
+    "orchestration",
+    "check",
+    "--terminal",
+    "term_aaaaaaaa-0000-4000-8000-000000000001",
+    "--wait",
+    "--timeout-ms",
+    "240000",
+    "--json"
+  ],
+  "code": 0,
+  "stdout": "{\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg_note000001\",\"type\":\"status\",\"from\":\"orca_session_id:aaaaaaaa-0000-4000-8000-000000000002\",\"subject\":\"Re: Walkie test\",\"body\":\"Working on it.\",\"payload\":{\"requestId\":\"msg_000000000001\"}}]}}\n",
+  "stderr": ""
+}

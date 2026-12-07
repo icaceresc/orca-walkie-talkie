@@ -1,0 +1,366 @@
+/**
+ * The only place that runs the `orca` CLI. Orca's plugin API has no bot or mail methods, so the
+ * worker drives the CLI with argument arrays (never a shell), `--json` and a timeout. This module
+ * keeps no state: the mailbox's lifecycle and journal belong to src/mailbox.ts.
+ *
+ * Live contract (verified on Orca 1.4.282 from an environment like a plugin worker's):
+ * - Every `orca orchestration` command needs a sender terminal (`no_active_sender_terminal`
+ *   otherwise). The mailbox is a terminal this plugin opens itself (`terminal create`), named with
+ *   `--from` to send and `--terminal` to check.
+ * - `send` answers `{ messageId }`; the bot's answer arrives in the mailbox as a message whose
+ *   `payload.requestId` is that `messageId`, `payload.botAnswer.from` the bot's name and `from`
+ *   `orca_session_id:<chat id>`. Mail that reaches a closed mailbox is lost.
+ * - `terminal close` of a handle that no longer exists fails with `terminal_handle_stale`;
+ *   `check` on such a handle answers an empty batch.
+ * - `check --peek` returns unread mail without marking it; a plain `check` marks its batch handled.
+ */
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+
+export type RunResult = { code: number | null; stdout: string; stderr: string }
+export type RunOptions = { input?: string; timeoutMs: number; signal?: AbortSignal }
+/** Runs `orca <args>`; injectable so tests never touch the real CLI. */
+export type Runner = (args: string[], options: RunOptions) => Promise<RunResult>
+
+export type Bot = { name: string; id: string; paused: boolean; specialty: string }
+export type Mail = {
+  messageId: string
+  /** True only for a bot's answer (`payload.botAnswer`); other mail is never taken as one. */
+  isAnswer: boolean
+  /** The question's `messageId` this answers (`payload.requestId`). */
+  requestId: string | null
+  /** The answering bot (`payload.botAnswer.from`). */
+  bot: string | null
+  /** The chat it came from (`from: orca_session_id:<chat id>`). */
+  chatId: string | null
+  subject: string
+  text: string
+}
+export type Chat = { id: string; title: string; lastActivityAt: number; home: boolean; closed: boolean }
+/** One choice button of a "Needs you" question; `recommended` is the one the bot marked. */
+export type AskOption = { label: string; recommended: boolean }
+export type AskDecision = { question: string; options: AskOption[] }
+/** What a bot asks its owner on an item set to "Needs you" (`orca bot item set --ask --option`). */
+export type Ask = {
+  bot: string
+  /** The item number (per computer). */
+  item: number
+  title: string
+  /** The question's event id: a new question has a new one. */
+  eventId: string
+  /** The chat the item belongs to: the answer goes there. */
+  chatId: string | null
+  /** The short context line the bot wrote above the question. */
+  context: string
+  decisions: AskDecision[]
+}
+
+export class CliError extends Error {
+  code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+/** Codes that say a mailbox terminal no longer exists. Never inferred from message text. */
+export const DEAD_MAILBOX_CODES: ReadonlySet<string> = new Set(['no_active_sender_terminal', 'terminal_handle_stale'])
+
+const DEFAULT_TIMEOUT_MS = 20_000
+const MAILBOX_TITLE = 'Orca Walkie'
+/** Variables that would route the CLI to another pane's mailbox or another Orca server. v1 is local. */
+const ROUTING_ENV = ['ORCA_TERMINAL_HANDLE', 'ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE']
+
+/** `ORCA_CLI_COMMAND`, else Orca's own `orca.exe`, else `orca` on PATH. */
+export function resolveOrcaCli(
+  env: Record<string, string | undefined> = process.env,
+  exists: (file: string) => boolean = existsSync
+): string {
+  const fromEnv = env.ORCA_CLI_COMMAND?.trim()
+  // A .cmd or .bat needs a shell, which this module never uses.
+  if (fromEnv && !/\.(cmd|bat)$/i.test(fromEnv)) return fromEnv
+  if (env.LOCALAPPDATA) {
+    const exe = path.win32.join(env.LOCALAPPDATA, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
+    if (exists(exe)) return exe
+  }
+  return 'orca'
+}
+
+/** The child environment: this process's, without the routing variables. */
+export function cliEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out = { ...env }
+  for (const key of Object.keys(out)) if (ROUTING_ENV.includes(key.toUpperCase())) delete out[key]
+  return out
+}
+
+/** A Runner over `child_process.spawn`, no shell, stdout and stderr capped at 4 MiB. */
+export function createRunner(command = resolveOrcaCli(), spawnFn: typeof spawn = spawn): Runner {
+  return (args, { input, timeoutMs, signal }) =>
+    new Promise((resolve, reject) => {
+      const child = spawnFn(command, args, { shell: false, windowsHide: true, env: cliEnv(), stdio: ['pipe', 'pipe', 'pipe'] })
+      const cap = 4 * 1024 * 1024
+      let stdout = ''
+      let stderr = ''
+      let settled = false
+      const finish = (error: Error | null, code: number | null = null) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        if (error) reject(error)
+        else resolve({ code, stdout, stderr })
+      }
+      const kill = () => {
+        try {
+          child.kill()
+        } catch {}
+      }
+      const timer = setTimeout(() => {
+        kill()
+        finish(new CliError('timeout', `orca ${args.slice(0, 2).join(' ')} took longer than ${timeoutMs} ms`))
+      }, timeoutMs)
+      const onAbort = () => {
+        kill()
+        finish(new CliError('cancelled', 'cancelled'))
+      }
+      if (signal?.aborted) return onAbort()
+      signal?.addEventListener('abort', onAbort, { once: true })
+      child.stdout?.setEncoding('utf8')
+      child.stderr?.setEncoding('utf8')
+      child.stdout?.on('data', (d: string) => {
+        if (stdout.length < cap) stdout += d
+      })
+      child.stderr?.on('data', (d: string) => {
+        if (stderr.length < cap) stderr += d
+      })
+      child.on('error', (e) => finish(new CliError('spawn_failed', `could not run ${command}: ${e.message}`)))
+      child.on('close', (code) => finish(null, code))
+      child.stdin?.on('error', () => {})
+      child.stdin?.end(input ?? '')
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Parsing: isolated, fed by the live samples in test/fixtures.
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+const isObject = (v: unknown): v is Record<string, Json> => !!v && typeof v === 'object' && !Array.isArray(v)
+const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
+
+/** The `result` of a `--json` answer, or a CliError from `{ ok: false, error }` or bad output. */
+export function parseEnvelope(run: RunResult, what: string): Record<string, Json> {
+  const json = lastJson(run.stdout)
+  if (isObject(json)) {
+    if (json.ok === false || isObject(json.error)) {
+      const error = isObject(json.error) ? json.error : {}
+      throw new CliError(str(error.code) ?? 'action_failed', str(error.message) ?? `${what} failed`)
+    }
+    if (isObject(json.result)) return json.result
+    return json
+  }
+  const detail = (run.stderr || run.stdout).trim().split('\n').pop() ?? ''
+  throw new CliError('bad_output', `${what} gave no JSON (exit ${run.code})${detail ? `: ${detail.slice(0, 200)}` : ''}`)
+}
+
+/** The whole output as JSON, else its last line that parses. */
+function lastJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {}
+  for (const line of text.trim().split(/\r?\n/).reverse()) {
+    try {
+      return JSON.parse(line)
+    } catch {}
+  }
+  return undefined
+}
+
+export function parseBots(result: Record<string, Json>): Bot[] {
+  const list = Array.isArray(result.bots) ? result.bots : []
+  return list.filter(isObject).flatMap((b) => {
+    const name = str(b.name)
+    if (!name) return []
+    return [{ name, id: str(b.id) ?? name, paused: b.paused === true, specialty: str(b.specialty) ?? '' }]
+  })
+}
+
+export function parseTerminalHandle(result: Record<string, Json>): string {
+  const terminal = isObject(result.terminal) ? result.terminal : result
+  const handle = str(terminal.handle)
+  if (!handle) throw new CliError('bad_output', 'terminal create gave no handle')
+  return handle
+}
+
+export function parseMessageId(result: Record<string, Json>): string {
+  const id = str(result.messageId)
+  if (!id) throw new CliError('bad_output', 'send gave no messageId')
+  return id
+}
+
+/** Every message in a `check` answer. Only `payload.botAnswer` mail counts as an answer. */
+export function parseMail(result: Record<string, Json>): Mail[] {
+  const list = Array.isArray(result.messages) ? result.messages : []
+  return list.filter(isObject).flatMap((m) => {
+    const messageId = str(m.id)
+    if (!messageId) return []
+    const p = isObject(m.payload) ? m.payload : {}
+    const botAnswer = isObject(p.botAnswer) ? p.botAnswer : null
+    const chat = /^orca_session_id:(.+)$/.exec(str(m.from) ?? '')
+    return [{
+      messageId,
+      isAnswer: botAnswer !== null && !!str(botAnswer.from) && !!str(p.requestId),
+      requestId: str(p.requestId),
+      bot: botAnswer ? str(botAnswer.from) : null,
+      chatId: chat ? chat[1] : null,
+      subject: str(m.subject) ?? '',
+      text: typeof m.body === 'string' ? m.body.replace(/^﻿/, '') : ''
+    }]
+  })
+}
+
+export function parseChats(result: Record<string, Json>): Chat[] {
+  const list = Array.isArray(result.chats) ? result.chats : []
+  return list.filter(isObject).flatMap((c) => {
+    const id = str(c.id)
+    if (!id) return []
+    return [{
+      id,
+      title: str(c.title) ?? '',
+      lastActivityAt: typeof c.lastActivityAt === 'number' ? c.lastActivityAt : 0,
+      home: c.home === true,
+      closed: c.closed === true
+    }]
+  })
+}
+
+/** The questions in an `orca bot item list --status needs-you` answer (items without one are skipped). */
+export function parseAsks(result: Record<string, Json>, bot: string): Ask[] {
+  const items = Array.isArray(result.items) ? result.items : []
+  return items.filter(isObject).flatMap((item) => {
+    const question = isObject(item.question) ? item.question : null
+    const eventId = question ? str(question.eventId) : null
+    const number = typeof item.number === 'number' ? item.number : null
+    if (!question || !eventId || number === null || item.status !== 'needs_you') return []
+    const chat = isObject(item.chat) ? item.chat : null
+    const decisions = (Array.isArray(question.decisions) ? question.decisions : []).filter(isObject).flatMap((d) => {
+      const text = str(d.question)
+      if (!text) return []
+      const options = (Array.isArray(d.replies) ? d.replies : []).filter(isObject).flatMap((r) => {
+        const label = str(r.label)
+        return label ? [{ label, recommended: r.recommended === true }] : []
+      })
+      return [{ question: text, options }]
+    })
+    return [{
+      bot,
+      item: number,
+      title: str(item.title) ?? '',
+      eventId,
+      chatId: chat ? str(chat.id) : null,
+      context: str(question.gist) ?? '',
+      decisions
+    }]
+  })
+}
+
+// ---------------------------------------------------------------------------------------------
+
+export type SendRequest = { from: string; bot: string; subject: string; body: string; chat?: string }
+
+export type OrcaCliOptions = {
+  run: Runner
+  /**
+   * The `--worktree` selector where the mailbox terminal opens, or a function that finds it
+   * (null: no workspace). Not `active`: from a plugin worker that names the workspace holding
+   * the worker's current directory, which is Orca's install folder.
+   */
+  worktree?: string | (() => Promise<string | null>)
+}
+
+/** The CLI commands Orca Walkie uses, one method each, no state. */
+export class OrcaCli {
+  private readonly run: Runner
+  private readonly worktree: string | (() => Promise<string | null>)
+
+  constructor(options: OrcaCliOptions) {
+    this.run = options.run
+    this.worktree = options.worktree ?? 'active'
+  }
+
+  private async call(args: string[], what: string, options: Partial<RunOptions> = {}) {
+    const run = await this.run([...args, '--json'], { timeoutMs: DEFAULT_TIMEOUT_MS, ...options })
+    return parseEnvelope(run, what)
+  }
+
+  async listBots(): Promise<Bot[]> {
+    return parseBots(await this.call(['bot', 'list'], 'bot list'))
+  }
+
+  async listChats(bot: string): Promise<Chat[]> {
+    return parseChats(await this.call(['bot', 'chats', '--bot', bot], 'bot chats'))
+  }
+
+  /** The questions `bot` has put to its owner and nobody answered (items in "Needs you"). */
+  async listAsks(bot: string): Promise<Ask[]> {
+    return parseAsks(await this.call(['bot', 'item', 'list', '--bot', bot, '--everyone', '--status', 'needs-you'], 'bot item list'), bot)
+  }
+
+  /** Opens a mailbox terminal and answers its handle. */
+  async createMailbox(): Promise<string> {
+    const worktree = typeof this.worktree === 'string' ? this.worktree : await this.worktree()
+    if (!worktree) throw new CliError('no_workspace', 'open a workspace in Orca first: the reply mailbox opens there as a terminal tab')
+    const result = await this.call(['terminal', 'create', '--worktree', worktree, '--title', MAILBOX_TITLE, '--shell', 'cmd.exe'], 'terminal create')
+    return parseTerminalHandle(result)
+  }
+
+  /** Closes a mailbox terminal: `closed`, or `gone` when it no longer exists. Throws otherwise. */
+  async closeMailbox(handle: string): Promise<'closed' | 'gone'> {
+    try {
+      await this.call(['terminal', 'close', '--terminal', handle], 'terminal close')
+      return 'closed'
+    } catch (error) {
+      if ((error as CliError).code === 'terminal_handle_stale') return 'gone'
+      throw error
+    }
+  }
+
+  /** Mails a question to a bot from the mailbox `from`; answers its messageId. */
+  async send(request: SendRequest): Promise<string> {
+    const args = ['orchestration', 'send', '--to', `bot:${request.bot}`, '--type', 'question', '--subject', request.subject,
+      '--body-file', '-', '--from', request.from]
+    if (request.chat) args.push('--chat', request.chat)
+    return parseMessageId(await this.call(args, 'send', { input: request.body }))
+  }
+
+  /** Waits up to `waitMs` for unread mail and returns it without marking it handled. */
+  async peek(handle: string, waitMs: number, signal?: AbortSignal): Promise<Mail[]> {
+    const result = await this.call(
+      ['orchestration', 'check', '--terminal', handle, '--peek', '--wait', '--timeout-ms', String(waitMs)],
+      'check',
+      { timeoutMs: waitMs + 30_000, signal }
+    )
+    return parseMail(result)
+  }
+
+  /** Marks the oldest unread batch handled and returns it. */
+  async consume(handle: string): Promise<Mail[]> {
+    return parseMail(await this.call(['orchestration', 'check', '--terminal', handle], 'check'))
+  }
+
+  /** Shows this plugin's panel in Orca's right sidebar (`orca plugin open`). */
+  async openPanel(pluginKey: string, panel: string): Promise<void> {
+    await this.call(['plugin', 'open', pluginKey, '--panel', panel], 'plugin open')
+  }
+
+  /** This plugin's key (`local.walkie` for a dev folder, `<owner>.walkie` installed). */
+  async findPluginKey(id: string): Promise<string | null> {
+    const result = await this.call(['plugin', 'list'], 'plugin list')
+    const list = Array.isArray(result.plugins) ? result.plugins.filter(isObject) : []
+    const mine = list
+      .map((p) => ({ key: str(p.key) ?? str(p.pluginKey) ?? '', status: str(p.status) ?? '' }))
+      .filter((p) => p.key === id || p.key.endsWith(`.${id}`))
+    const live = mine.find((p) => p.status === 'running' || p.status === 'idle') ?? mine[0]
+    return live?.key ?? null
+  }
+}

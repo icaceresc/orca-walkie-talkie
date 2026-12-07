@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "orchestration",
+    "send",
+    "--to",
+    "bot:NoSuchBot",
+    "--type",
+    "question",
+    "--subject",
+    "probe",
+    "--body",
+    "probe",
+    "--json"
+  ],
+  "code": 1,
+  "stdout": "{\"ok\":false,\"error\":{\"code\":\"no_active_sender_terminal\",\"message\":\"Could not determine the calling terminal for this orchestration command. Pass --from with your own terminal's handle — another pane's handle would act on its mailbox — or run the command inside a live Orca terminal with ORCA_TERMINAL_HANDLE set.\"}}\n",
+  "stderr": "error: no_active_sender_terminal: Could not determine the calling terminal for this orchestration command. Pass --from with your own terminal's handle — another pane's handle would act on its mailbox — or run the command inside a live Orca terminal with ORCA_TERMINAL_HANDLE set.\n"
+}

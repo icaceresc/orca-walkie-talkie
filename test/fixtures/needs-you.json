@@ -1,0 +1,28 @@
+{
+  "id": "00000000-0000-0000-0000-000000000001",
+  "ok": true,
+  "result": {
+    "botId": "aaaaaaaa-0000-4000-8000-000000000010",
+    "botName": "Sage",
+    "items": [
+      {
+        "uid": "u-1",
+        "number": 125,
+        "title": "Post de ejemplo",
+        "status": "needs_you",
+        "chat": { "id": "chat-item-1", "kind": "chat", "title": "Un chat" },
+        "question": {
+          "eventId": "e2634",
+          "text": "Contexto.\n\n¿Publico el post a las 15:00?\n   - Publicá (recommended)\n   - Esperá",
+          "gist": "Contexto.",
+          "decisions": [
+            { "question": "¿Publico el post a las 15:00?", "replies": [ { "label": "Publicá", "recommended": true }, { "label": "Esperá", "recommended": false } ] }
+          ]
+        }
+      },
+      { "uid": "u-2", "number": 126, "title": "Sin pregunta", "status": "needs_you", "chat": null, "question": null },
+      { "uid": "u-3", "number": 127, "title": "En curso", "status": "in_progress", "chat": null, "question": { "eventId": "e1", "gist": "x", "decisions": [] } }
+    ],
+    "counts": { "needs_you": 2 }
+  }
+}

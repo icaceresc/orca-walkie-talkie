@@ -1,0 +1,214 @@
+<p align="center">
+  <img src="docs/flags/gb.svg" height="14" alt="Bandera del Reino Unido"> <a href="README.md">English</a> &nbsp;·&nbsp; <img src="docs/flags/py.svg" height="14" alt="Bandera de Paraguay"> <b>Español</b>
+</p>
+
+<h1 align="center">Orca Walkie</h1>
+
+<p align="center"><b>Hablale a tus Bots de Orca con la voz y escuchá sus respuestas.</b><br>
+Elegí un bot, hablá, enviá, escuchá: con el teclado o con un mando.<br>
+Windows · Whisper local · DualSense opcional</p>
+
+<p align="center">
+  <a href="https://github.com/icaceresc/orca-walkie/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/icaceresc/orca-walkie?sort=semver&style=flat-square&label=versi%C3%B3n&color=0078D4"></a>
+  <a href="LICENSE"><img alt="Licencia MIT (dos archivos LGPL-3.0-only)" src="https://img.shields.io/badge/licencia-MIT%20%2B%20LGPL--3.0--only%20(2%20archivos)-6e7781?style=flat-square"></a>
+</p>
+
+Orca Walkie es un plugin de [Orca](https://orca.dev). Pone un walkie-talkie para tus Bots en la
+barra lateral derecha: el micrófono graba, Whisper convierte tu voz en texto en tu propia PC, el
+texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese bot.
+
+## El ciclo
+
+1. **Elegí un bot** con ◀ ▶ (los bots en pausa se saltan). Se dice su nombre y se muestra la misma
+   imagen que usa Orca.
+2. **Hablar** (Cuadrado): arranca el micrófono. Las palabras aparecen en la caja de mensaje mientras
+   hablás. Lo que un bot estaba leyendo se corta en ese instante.
+3. **Enviar** (Cuadrado otra vez): la grabación pasa a texto y va al bot. La Cruz también envía lo
+   que ya está en la caja. El Triángulo mientras grabás frena y deja el texto sin enviar.
+4. **El Círculo** siempre nombra lo que hace en ese momento: *Descartar* al grabar, *Borrar* con un
+   mensaje sin enviar, *Callar* mientras se lee una respuesta. Sin nada que hacer, está apagado.
+5. **Escuchar**: la respuesta se lee sola al llegar (lectura automática), o de nuevo cuando quieras.
+6. **Respondé la pregunta de un bot con la Cruz.** Cuando un bot te pregunta algo en Orca, el panel
+   muestra las opciones y lee la pregunta en voz alta (con la lectura automática activa); con la
+   caja vacía, la Cruz acepta la opción que el bot marcó como recomendada. Si no hay ninguna
+   marcada, la Cruz no hace nada más que avisarlo.
+
+El panel muestra un paso a la vez (Escuchando, Transcribiendo, Pensando, Hablando) con un color por
+paso; la luz del mando sigue la misma familia de colores (mirá DualSense más abajo). Las respuestas se leen en español o en inglés, según
+el idioma en que estén escritas.
+
+### Qué hace cada botón
+
+| Botón | Mientras grabás | El resto del tiempo |
+| --- | --- | --- |
+| □ Cuadrado | enviar | empezar a hablar |
+| ✕ Cruz | enviar | enviar lo que hay en la caja, o aceptar la opción recomendada de un bot |
+| △ Triángulo | frenar y dejar el texto | volver a escuchar la respuesta / dejar de leer |
+| ○ Círculo | tirar el audio | borrar lo de la caja / dejar de leer |
+| L1 / R1 | bot anterior / siguiente | bot anterior / siguiente |
+| Touchpad | abrir / cerrar el panel | abrir / cerrar el panel (desde cualquier ventana) |
+
+Condiciones: todos los botones salvo el touchpad actúan solo con Orca al frente (L1 y R1 también). Apretar el touchpad mientras grabás detiene la grabación y deja lo escuchado en la caja de mensaje. El touchpad
+necesita que la tecla de abrir/cerrar (F13, o la libre que nombra el panel) esté registrada. La
+Cruz acepta la pregunta de un bot solo si la pregunta tiene una opción recomendada para cada
+decisión y la respuesta puede enviarse al chat donde se hizo.
+
+## Requisitos
+
+- **Windows 10 u 11** con Windows PowerShell 5.1 (viene incluido).
+- **Orca 1.4.282 o más nuevo** (aplicación de escritorio) con al menos un Bot de Orca.
+- **Python 3.10 o más nuevo**, para los motores locales (ver Instalación).
+- **Whisper, local**: large-v3-turbo con [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
+  unos 1,6 GB. Corre en una GPU NVIDIA de 6 GB o más, o en la CPU. Con él, tu voz se convierte en
+  texto en tu PC y no se envía a ningún lado. Sin él (no instalado, o por el ajuste) Hablar usa el
+  dictado por voz de Windows (Win+H), que Microsoft documenta como reconocimiento de voz en línea
+  (Azure Speech): tu voz se envía a Microsoft.
+- **Internet** para las voces neuronales de Edge. Sin conexión, el español lo lee una voz local de
+  Piper si está instalada (si no, se omite: nunca lo lee una voz en inglés) y el inglés las voces de
+  Windows. El ajuste *Voces de Windows* también prueba primero la voz de Piper para el español.
+- **Opcional, un DualSense** (USB o Bluetooth): el plugin lo lee directo y responde con vibración y
+  un color de luz. **Opcional, [DSX](https://dsx.paliverse.com)**: si preferís que mapee botones a
+  teclas, cada acción tiene su tecla (abajo).
+
+## Instalación
+
+**Desde el catálogo de plugins de Orca**: abrí los plugins de Orca, buscá *Orca Walkie* e instalalo.
+Mientras no aparezca ahí, o para probarlo desde el código:
+
+```powershell
+git clone https://github.com/icaceresc/orca-walkie
+cd orca-walkie
+orca plugin dev load .
+```
+
+Los scripts de abajo (motores locales, ayudante del DualSense) no forman parte de lo que instala el
+catálogo: corrélos desde un clon de este repositorio (el comando de arriba), sin importar cómo
+instalaste el plugin.
+
+Aprobá lo que muestra. Pide su propio almacenamiento y ajustes, `workspace:read` para abrir su
+buzón de respuestas en el espacio de trabajo al frente, y `workspace:write` para ocultar la barra
+lateral derecha cuando la tecla de abrir/cerrar cierra el panel. Abrí el panel **Orca Walkie**
+(ícono de bot) en la barra lateral derecha.
+
+Después, una vez, instalá los motores locales (Whisper y la voz sin conexión):
+
+```powershell
+powershell -NoProfile -File scripts\install-stt.ps1
+```
+
+Se instalan en `%LOCALAPPDATA%\walkie\stt`, nunca dentro del repositorio (pip además guarda su
+caché de descargas habitual en otro lado). Sin ellos, Hablar usa el dictado por voz de Windows
+(Win+H), que es reconocimiento de voz en línea de Microsoft.
+
+Para el DualSense, una vez (y otra vez al actualizar el plugin, con el plugin detenido):
+
+```powershell
+powershell -NoProfile -File scripts\install-pad.ps1
+```
+
+Mirá [DualSense](#dualsense) para saber exactamente qué cambia.
+
+## Atajos
+
+Todas las teclas son F13-F19 sin modificador, y las posee el plugin en todo Windows
+(`RegisterHotKey`) una vez registradas (el registro lo dice), así que una pulsación nunca llega a
+la ventana que está al frente. F14-F19 actúan solo con Orca al frente.
+
+- **F13** abrir / cerrar el panel, desde cualquier ventana (también un juego sin bordes)
+- **F14** bot anterior · **F15** bot siguiente
+- **F16** hablar · **F17** enviar · **F18** escuchar / parar · **F19** Círculo
+
+Las teclas F no escriben nada en ningún lado y pocos teclados las tienen, así que una herramienta
+como DSX puede mapearles los botones del mando. Si otro programa ya usa F13, abrir/cerrar toma la
+primera libre entre F20 y F24 y el panel dice cuál. Las acciones también están en la paleta de
+comandos de Orca.
+
+## DualSense
+
+El ayudante `walkie-pad.exe` lo compila `scripts\install-pad.ps1` desde `scripts\pad\walkie-pad.cs`
+con el compilador de C# que trae Windows (sin descargas). Lee el mando por HID y deja que el plugin
+le responda:
+
+- **La entrada es pasiva**: el ayudante lee su propia copia de cada reporte, así que otros
+  programas y juegos ven exactamente lo mismo que antes.
+- **La salida solo como respuesta**: unos pocos reportes, bastante menos de un segundo de
+  vibración, y la luz se devuelve después; con el plugin en reposo no se escribe nada. Por
+  Bluetooth el ayudante escribe solo cuando el mando ya está en modo completo.
+- Colores de luz: azul escuchando, cian transcribiendo, violeta pensando, verde cuando llegó una
+  respuesta (brevemente, cede ante el paso siguiente), rojo Círculo, ámbar "no hay nada que hacer".
+  Cuadrado, Cruz, Triángulo y Círculo actúan solo con Orca al frente; el touchpad funciona desde
+  cualquier ventana. Ajustes **Respuesta del DualSense** (vibración y luz,
+  solo vibración, solo luz, apagada) y **fuerza de la vibración** (suave, media, fuerte).
+
+Si [HidHide](https://github.com/nefarius/HidHide) oculta tu mando, el instalador agrega **ese
+único programa** a la lista de aplicaciones de HidHide y no cambia nada más. Para comprobarlo,
+corré `HidHideCLI.exe --app-list`; para deshacerlo, desactivá el plugin y corré
+`scripts\uninstall-pad.ps1`, que ejecuta `--app-unreg` para ese archivo, borra el `.exe` y quita la carpeta del mando si queda vacía. Sin el
+ayudante, o sin mando conectado, el plugin funciona igual que antes. Los reportes siguen el driver
+`hid-playstation` de Linux como especificación; no se copió código.
+
+## Ajustes
+
+Ajustes → Plugins → Orca Walkie.
+
+- **Dónde caen los mensajes**: el Home Chat del bot (por defecto) o un chat Walkie dedicado por bot.
+- **Leer las respuestas en voz alta automáticamente**, y **Avisarle al bot que su respuesta se
+  leerá en voz alta** (una línea corta que pide una respuesta breve y simple).
+- **Cómo se captan tus palabras**: Whisper local (por defecto) o dictado de Windows. **Idioma que
+  hablás**: español o inglés automático, o uno de los dos.
+- **Motor de voz**: voces neuronales de Edge (por defecto) o voces de Windows. **Velocidad**,
+  **Volumen**.
+- **Una voz por bot**: se elige en el panel bajo el nombre del bot; hay catorce voces en español,
+  cada una emparejada con una inglesa del mismo género.
+- **Respuesta del DualSense** y **fuerza de la vibración**.
+
+## Cómo funciona
+
+La API de plugins de Orca no tiene métodos de bots, así que el worker maneja la CLI `orca`
+(`orca bot list`, `orca orchestration send --to bot:<nombre>`). Las respuestas vuelven por correo a
+una pestaña de terminal chica titulada "Orca Walkie", que se abre mientras hay una respuesta
+pendiente y se cierra 30 s después de la última; dejala abierta mientras esperás. Un ayudante de
+PowerShell reproduce el audio, otro tiene las teclas globales, y un proceso de Python graba el
+micrófono y corre Whisper (se descarga de memoria tras 10 minutos sin uso). La lógica del ciclo
+(`src/core.ts`) no importa nada de Orca.
+
+## Privacidad
+
+Con Whisper local (el valor por defecto una vez instalado) tu voz se convierte en texto en tu PC y
+no se envía a ningún lado. El dictado por voz de Windows (el respaldo, o el ajuste) es
+reconocimiento de voz en línea de Microsoft (Azure Speech) y envía tu voz a Microsoft. Con las
+voces de Edge (la opción por defecto), todo texto que el plugin lee en voz alta (respuestas, preguntas y opciones de un bot,
+nombres de bots y frases cortas que se dicen al cambiar de bot) va al servicio de voz en línea de
+Microsoft para convertirse en audio. Poné **Motor de voz** en *Voces de Windows* para que la
+lectura quede en tu PC. Lo que le mandás a un bot (el texto de tu dictado y tus respuestas a sus
+preguntas) llega a ese bot a través de Orca, como cualquier mensaje que escribas ahí. Nada más se
+envía a ningún lado, y el plugin no tiene cuentas ni rastreo.
+
+## Desarrollo
+
+Node.js 22.18 o más nuevo. La configuración de TypeScript extiende los tipos que genera Orca,
+así que generalos una vez:
+
+```powershell
+npm install
+orca plugin types .    # genera los tipos (no se commitean)
+npm test               # pruebas unitarias
+npm run test:plugin    # orca plugin test
+npx tsc -p .
+orca plugin validate .
+orca plugin check .
+```
+
+## Créditos y licencia
+
+El token de voz de Edge (`src/speech/gec.ts`) y la lógica del socket vienen de
+[Read Aloud for Orca](https://github.com/shu-vro/orca-read-aloud) de Shirshen (MIT), un port de
+rany2/edge-tts. Esos dos archivos (`src/speech/gec.ts` y `edge.ts`) siguen bajo la LGPL-3.0-only
+porque edge-tts tiene licencia LGPL-3.0; mirá [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) y
+[licenses/](licenses). Los motores locales se instalan desde PyPI y Hugging Face, no vienen
+incluidos: faster-whisper (MIT) con el Whisper large-v3-turbo de OpenAI (MIT), y
+[Piper](https://github.com/OHF-Voice/piper1-gpl) (GPL-3.0, usado solo como programa de línea de
+comandos instalado) con la voz es_AR-daniela-high (su ficha del modelo nombra el conjunto de datos
+de origen y su licencia CC BY-SA 4.0).
+
+El resto de Orca Walkie se publica bajo la [licencia MIT](LICENSE).

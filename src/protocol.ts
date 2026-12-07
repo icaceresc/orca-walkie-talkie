@@ -1,0 +1,56 @@
+// The panel <-> worker contract, declared once: panel/panel.ts and src/worker.ts both read it.
+// The state itself is the core's (src/core.ts).
+import type { WalkieState, FocusRequest, SendOutcome } from './core.ts'
+
+export type { AnswerView, AskView, BotView, WalkieState, FocusRequest, SendOutcome, Status } from './core.ts'
+import type { AvatarInfo } from './avatars.ts'
+
+/** The one-shot actions the panel's own keys run. */
+export type PanelAction = 'talk' | 'send' | 'listen' | 'previousBot' | 'nextBot' | 'stop' | 'cancel'
+
+declare module 'orca' {
+  interface PluginRequests {
+    'state.get': { output: WalkieState }
+    'bots.refresh': { output: WalkieState }
+    /** The panel's box after every edit, with the panel's edit counter. */
+    'draft.set': { input: { text: string; revision: number }; output: { ok: true } }
+    /** Sends the panel's box text at its revision to the selected bot. */
+    send: { input: { text: string; revision: number }; output: { outcome: SendOutcome; state: WalkieState } }
+    /** The panel handled a focus request (`focused` says whether its box got focus). */
+    /** A bot's avatar (the picture Orca shows) and color. */
+    'avatar.get': { input: { name: string }; output: AvatarInfo }
+    /** Gives a bot a voice (an id from WalkieState.voiceOptions) and plays a sample. */
+    'voice.set': { input: { bot: string; voice: string }; output: WalkieState }
+    /** Cross on a question: answers it with the recommended options. */
+    'ask.accept': { input: { eventId?: string }; output: WalkieState }
+    /** A tap on one option of one decision of the question. */
+    'ask.choose': { input: { index: number; label: string; eventId?: string }; output: WalkieState }
+    'focus.done': { input: { focused: boolean }; output: { ok: true } }
+    /** Talk: show, focus the box and turn voice typing on; when it listens, turn it off and send. */
+    talk: { output: { result: string; listening: boolean } }
+    'listening.get': { output: { on: boolean; local?: boolean; phase?: 'idle' | 'loading' | 'transcribing' } }
+    listen: { output: WalkieState }
+    stop: { output: WalkieState }
+    /** Cancel: discards the recording, else deletes the unsent draft, else stops the reading. */
+    cancel: { output: WalkieState }
+    'bot.step': { input: { delta: number }; output: WalkieState }
+    'bot.select': { input: { name: string }; output: WalkieState }
+    'autoRead.set': { input: { value: boolean }; output: WalkieState }
+    'notice.dismiss': { output: WalkieState }
+  }
+  interface PluginPanelEvents {
+    state: WalkieState
+    /** Talk: focus the message box (the person then presses Win+H). */
+    focus: FocusRequest
+    /** Voice typing turned on (Talk) or off (Talk again, Send, close) by the plugin. */
+    listening: { on: boolean; local?: boolean }
+    /** Cancel did something (recording discarded, draft deleted, reading stopped). */
+    cancelled: { what?: 'discarded' | 'deleted' | 'stopped' }
+    /** The local engine's microphone level while Talk records (RMS, 0..1). */
+    level: { rms: number }
+    /** What the local engine has heard so far in this recording. */
+    partial: { text: string }
+    /** The local engine is loading its model (first use) or transcribing a recording. */
+    phase: { phase: 'idle' | 'loading' | 'transcribing' }
+  }
+}

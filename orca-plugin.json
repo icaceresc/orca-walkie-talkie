@@ -1,0 +1,213 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "walkie",
+  "name": "Orca Walkie",
+  "version": "1.0.0",
+  "description": "Talk to your Orca Bots with your voice: pick a bot, dictate (local Whisper, Spanish or English), send, and hear the answer read aloud. Windows; a game controller (DualSense) can drive it.",
+  "author": {
+    "name": "Orca Walkie contributors"
+  },
+  "license": "MIT AND LGPL-3.0-only",
+  "homepage": "https://github.com/icaceresc/orca-walkie",
+  "repository": "https://github.com/icaceresc/orca-walkie",
+  "engines": {
+    "orca": ">=1.4.282"
+  },
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "walkie",
+        "title": "Orca Walkie",
+        "icon": "bot",
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "talk",
+        "title": "Orca Walkie: Talk (focus the message box)"
+      },
+      {
+        "id": "send",
+        "title": "Orca Walkie: Send the message, or accept the recommended option of a bot's question"
+      },
+      {
+        "id": "listen",
+        "title": "Orca Walkie: Listen again / Stop"
+      },
+      {
+        "id": "cancel",
+        "title": "Orca Walkie: Circle (discard the recording, delete the unsent message or stop the reading)"
+      },
+      {
+        "id": "previousBot",
+        "title": "Orca Walkie: Previous bot"
+      },
+      {
+        "id": "nextBot",
+        "title": "Orca Walkie: Next bot"
+      },
+      {
+        "id": "toggleAutoRead",
+        "title": "Orca Walkie: Toggle auto-read"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "walkie",
+        "text": "Walkie",
+        "icon": "bot",
+        "tooltip": "Orca Walkie: press to talk",
+        "command": "talk"
+      }
+    ],
+    "settings": [
+      {
+        "key": "chat",
+        "title": "Where messages land",
+        "description": "The bot's Home Chat, or one dedicated Walkie chat per bot (created on the first send and remembered).",
+        "type": "string",
+        "default": "home",
+        "enum": [
+          "home",
+          "dedicated"
+        ],
+        "enumLabels": [
+          "Home Chat",
+          "A dedicated Walkie chat per bot"
+        ]
+      },
+      {
+        "key": "dictation",
+        "title": "How your words are captured",
+        "description": "Local Whisper listens to the microphone on this PC (Spanish and English, your voice is not sent anywhere). Windows voice typing (Win+H) is Microsoft online speech recognition and sends your voice to Microsoft; it needs Orca in front and its message box focused.",
+        "type": "string",
+        "default": "local",
+        "enum": [
+          "local",
+          "windows"
+        ],
+        "enumLabels": [
+          "Local Whisper (this PC)",
+          "Windows voice typing (Win+H)"
+        ]
+      },
+      {
+        "key": "dictationLanguage",
+        "title": "Language you speak (local Whisper)",
+        "type": "string",
+        "default": "auto",
+        "enum": [
+          "auto",
+          "es",
+          "en"
+        ],
+        "enumLabels": [
+          "Spanish or English (automatic)",
+          "Spanish",
+          "English"
+        ]
+      },
+      {
+        "key": "autoRead",
+        "title": "Read answers aloud automatically",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "engine",
+        "title": "Voice engine",
+        "description": "Edge neural voices sound natural and speak Spanish, but send the text they read (answers, bot questions, bot names) to Microsoft's speech service. Windows voices work offline; Spanish is read by the Piper voice if it is installed, else it is skipped.",
+        "type": "string",
+        "default": "edge",
+        "enum": [
+          "edge",
+          "windows"
+        ],
+        "enumLabels": [
+          "Edge neural voices (online)",
+          "Windows voices (offline)"
+        ]
+      },
+      {
+        "key": "rate",
+        "title": "Speaking rate (%)",
+        "description": "0 is normal speed; -50 is half as fast, 50 is one and a half times as fast.",
+        "type": "integer",
+        "default": 0,
+        "minimum": -50,
+        "maximum": 100
+      },
+      {
+        "key": "volume",
+        "title": "Volume (%)",
+        "type": "integer",
+        "default": 100,
+        "minimum": 0,
+        "maximum": 100
+      },
+      {
+        "key": "spokenHint",
+        "title": "Tell the bot its answer will be read aloud",
+        "description": "Starts each message with one short line saying it was dictated by voice and the answer will be read aloud, so a short, plain answer is best.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "padFeedback",
+        "title": "DualSense feedback",
+        "description": "With the direct DualSense helper installed (scripts/install-pad.ps1): a short vibration and a lightbar colour when it starts listening, sends, an answer arrives or you cancel. Only as an answer to the plugin, never while it is idle.",
+        "type": "string",
+        "default": "both",
+        "enum": [
+          "both",
+          "vibration",
+          "light",
+          "off"
+        ],
+        "enumLabels": [
+          "Vibration and light",
+          "Vibration only",
+          "Light only",
+          "Off"
+        ]
+      },
+      {
+        "key": "padIntensity",
+        "title": "DualSense vibration strength",
+        "description": "How strong the short vibrations are: soft, medium (default, twice as strong as soft) or strong (three times). Only matters while DualSense feedback includes vibration.",
+        "type": "string",
+        "default": "medium",
+        "enum": [
+          "soft",
+          "medium",
+          "strong"
+        ],
+        "enumLabels": [
+          "Soft",
+          "Medium",
+          "Strong"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,587 @@
+// The Orca Walkie panel, focus mode: the selected bot as a big medal in a carousel, a ring
+// that follows the voice while Windows voice typing listens, the answer in large text, the
+// message box voice typing types into, PlayStation-style hints and short sounds. All work goes
+// to the worker through `orca.plugin.request`; no network.
+import type { WalkieState, SendOutcome } from '../src/protocol.ts'
+import { actionFor, type PanelAction } from './keys.ts'
+import { chime, hueFor, hueOfHex, initialOf, MicMeter, scalePicture, spanishStatus } from './look.ts'
+import { guideFor, hintFor, phaseOf, STEPS, stepStates, type EnginePhase, type Phase } from './phase.ts'
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+
+const app = $('app')
+const nameEl = $('name')
+const specialtyEl = $('specialty')
+const countEl = $('count')
+const box = $<HTMLTextAreaElement>('draft')
+const statusEl = $('status')
+const answerEl = $('answer')
+const autoRead = $<HTMLInputElement>('autoread')
+const notice = $('notice')
+const noticeText = $('notice-text')
+const buttons = {
+  prev: $<HTMLButtonElement>('prev'),
+  next: $<HTMLButtonElement>('next'),
+  talk: $<HTMLButtonElement>('talk'),
+  send: $<HTMLButtonElement>('send'),
+  listen: $<HTMLButtonElement>('listen'),
+  cancel: $<HTMLButtonElement>('cancel')
+}
+
+const medal = $('medal')
+const initialEl = $('initial')
+const hero = $('hero')
+const prevMedal = $('prev-medal')
+const nextMedal = $('next-medal')
+const talkLabel = $('talk-label')
+const voiceSelect = $<HTMLSelectElement>('voice')
+const askBox = $('ask')
+const askBot = $('ask-bot')
+const askContext = $('ask-context')
+const askDecisions = $('ask-decisions')
+const askHint = $('ask-hint')
+const sendLabel = $('send-label')
+const listenLabel = $('listen-label')
+const cancelLabel = $('cancel-label')
+const hintCircle = $('hint-circle')
+const hintCircleText = $('hint-circle-text')
+const statusHint = $('status-hint')
+const stepEls = Object.fromEntries(STEPS.map((step) => [step, document.querySelector<HTMLElement>(`[data-step="${step}"]`)!]))
+
+const GLYPH_CROSS =
+  '<span class="glyph cross mini" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></span>'
+const GLYPH_SQUARE =
+  '<span class="glyph square mini" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3.5" y="3.5" width="9" height="9" rx="1.4"/></svg></span>'
+
+/** A bot's Orca picture (scaled small) and color; `null` image: it has none, the initial is shown. */
+type Portrait = { color: string | null; image: string | null }
+const portraits = new Map<string, Portrait>()
+const loading = new Set<string>()
+
+/** Asks the worker for a bot's picture once; repaints when it arrives. */
+function loadPortrait(name: string): void {
+  if (portraits.has(name) || loading.has(name)) return
+  loading.add(name)
+  void (async () => {
+    try {
+      const got = (await orca.plugin.request('avatar.get' as never, { name } as never, { timeoutMs: 30_000 } as never)) as { color: string | null; image: string | null }
+      const image = got.image ? await scalePicture(got.image) : null
+      portraits.set(name, { color: got.color, image })
+    } catch {
+      portraits.set(name, { color: null, image: null })
+    } finally {
+      loading.delete(name)
+      if (state) render(state)
+    }
+  })()
+}
+
+/** The bot's hue: its Orca color when it has one, else one made from its name. */
+const hueOf = (name: string): number => hueOfHex(portraits.get(name)?.color ?? null) ?? hueFor(name)
+
+let state: WalkieState | null = null
+let lastAnswerAt = 0
+let lastStatus = ''
+/** The draft the worker last knew from this panel, and the panel's edit counter. */
+let synced = ''
+let revision = 0
+let lastFocusAt = 0
+/** A local message that stays until the next action (e.g. the box could not take focus). */
+let hint: string | null = null
+
+/** The phase the screen shows now (listening, transcribing, thinking, ...). */
+let phase: Phase = 'idle'
+let enginePhase: EnginePhase = 'idle'
+
+/**
+ * Sets the phase and what each button does in it: the buttons' words, the dimmed ones (nothing to
+ * do right now), the stepper and the line under the status. One place, so they never disagree.
+ */
+function updateGuide(): void {
+  const next = phaseOf({ state, listening, engine: enginePhase })
+  if (next !== phase) {
+    phase = next
+    app.dataset.phase = phase
+  }
+  const input = {
+    phase,
+    hasText: Boolean(box.value.trim()),
+    hasAnswer: Boolean(state?.answer),
+    speaking: Boolean(state?.speaking),
+    canAccept: Boolean(state?.ask?.canAccept)
+  }
+  const guide = guideFor(input)
+  const accepting = Boolean(state?.ask && !input.hasText && !listening)
+  buttons.send.dataset.accept = accepting ? 'true' : 'false'
+  talkLabel.textContent = guide.talk ?? 'Hablar'
+  sendLabel.textContent = guide.send ?? 'Enviar'
+  listenLabel.textContent = guide.listen ?? 'Escuchar'
+  // The Circle button names the one thing it does now; with nothing to do it says nothing and is off.
+  cancelLabel.textContent = guide.cancel ?? ''
+  hintCircleText.textContent = guide.cancel ? guide.cancel.toLowerCase() : ''
+  hintCircle.style.visibility = guide.cancel ? 'visible' : 'hidden'
+  askHint.dataset.draft = input.hasText ? 'true' : 'false'
+  // A button with nothing to do is off; the guide decides, so the label and the button never disagree.
+  buttons.listen.disabled = !guide.listen
+  buttons.cancel.disabled = !guide.cancel
+  buttons.talk.dataset.idle = guide.talk ? 'false' : 'true'
+  buttons.send.dataset.idle = guide.send ? 'false' : 'true'
+  buttons.listen.dataset.idle = guide.listen ? 'false' : 'true'
+  buttons.cancel.dataset.idle = guide.cancel ? 'false' : 'true'
+  const states = stepStates(phase)
+  for (const step of STEPS) stepEls[step].dataset.state = states[step]
+  setHint(hintFor(input))
+}
+
+const GLYPH_CLASS: Record<string, string> = { '□': 'square', '✕': 'cross', '△': 'triangle', '○': 'circle', '★': 'star' }
+let hintShown = ''
+/** The line under the status, with each controller glyph in its own colour. */
+function setHint(text: string): void {
+  if (text === hintShown) return
+  hintShown = text
+  const parts = text.split(/([□✕△○★])/).filter(Boolean)
+  statusHint.replaceChildren(
+    ...parts.map((part) => {
+      const kind = GLYPH_CLASS[part]
+      if (!kind) return document.createTextNode(part)
+      const span = document.createElement('span')
+      span.className = `hint-glyph ${kind}`
+      span.textContent = part
+      return span
+    })
+  )
+}
+
+function render(next: WalkieState): void {
+  app.removeAttribute('aria-busy')
+  const bots = next.bots
+  const index = bots.findIndex((b) => b.name === next.selected)
+  const bot = index >= 0 ? bots[index] : null
+  const previous = state
+  state = next
+  const prevIndex = previous ? previous.bots.findIndex((b) => b.name === previous.selected) : -1
+  if (previous && bot && previous.selected !== next.selected && prevIndex >= 0) {
+    const forward = index === (prevIndex + 1) % bots.length
+    hero.classList.remove('swap-next', 'swap-prev')
+    void hero.offsetWidth
+    hero.classList.add(forward ? 'swap-next' : 'swap-prev')
+    chime('switch')
+  }
+  // The neighbours are the ones the L1/R1 keys reach: paused bots are skipped, as in the core's step().
+  const active = bots.filter((b) => !b.paused)
+  const at = active.findIndex((b) => b.name === next.selected)
+  const near = (d: number) => (!active.length ? null : at < 0 ? active[0] : active.length > 1 ? active[(((at + d) % active.length) + active.length) % active.length] : null)
+  /** The medal shows the bot's Orca picture; its initial on a color until the picture is here (or if it has none). */
+  const paint = (el: HTMLElement, name: string | null, initial?: HTMLElement) => {
+    const image = name ? portraits.get(name)?.image ?? null : null
+    if (name) loadPortrait(name)
+    const letter = name ? initialOf(name) : ''
+    if (initial) initial.textContent = image ? '' : name ? letter : '·'
+    else el.textContent = image ? '' : letter
+    el.style.setProperty('--h', String(name ? hueOf(name) : 220))
+    el.style.backgroundImage = image ? `url("${image}")` : ''
+    el.classList.toggle('pic', !!image)
+    el.style.visibility = name ? 'visible' : 'hidden'
+  }
+  const prevBot = near(-1)
+  const nextBot = near(1)
+  paint(prevMedal, prevBot?.name ?? null)
+  paint(nextMedal, nextBot?.name ?? null)
+  paint(medal, bot?.name ?? null, initialEl)
+  medal.style.visibility = 'visible'
+  buttons.prev.dataset.asking = prevBot?.asking ? 'true' : 'false'
+  buttons.next.dataset.asking = nextBot?.asking ? 'true' : 'false'
+  buttons.prev.dataset.waiting = prevBot && next.waitingFor.includes(prevBot.name) ? 'true' : 'false'
+  buttons.next.dataset.waiting = nextBot && next.waitingFor.includes(nextBot.name) ? 'true' : 'false'
+  document.documentElement.style.setProperty('--hue', String(bot ? hueOf(bot.name) : 220))
+  renderVoice(next, bot?.name ?? null)
+  renderAsk(next, bot?.name ?? null)
+  nameEl.textContent = bot ? bot.name : bots.length ? 'Elegí un bot' : 'No hay bots'
+  specialtyEl.textContent = bot ? bot.specialty : ''
+  specialtyEl.title = bot ? bot.specialty : ''
+  countEl.textContent = bot ? `${index + 1} / ${bots.length}${bot.paused ? ' · pausa' : ''}` : ''
+  const canCycle = bots.filter((b) => !b.paused).length > 1
+  buttons.prev.disabled = !canCycle
+  buttons.next.disabled = !canCycle
+
+  // The worker cleared or changed the draft (a send from a shortcut): follow it, unless the
+  // person typed since.
+  if (next.draft !== synced && box.value === synced) {
+    box.value = next.draft
+    synced = next.draft
+  }
+  // Keep counting from the worker's revision (it outlives a panel reload): a revision is sent once.
+  revision = Math.max(revision, next.revision)
+  buttons.send.disabled = !bot || next.status === 'sending'
+  const askingNow = Boolean(next.ask && bot)
+  app.dataset.asking = askingNow ? 'true' : 'false'
+  statusEl.dataset.asking = askingNow ? 'true' : 'false'
+  statusEl.dataset.status = next.status
+  app.dataset.status = next.status
+  updateGuide()
+  if (next.status !== lastStatus) {
+    if (next.status === 'waiting' && lastStatus === 'sending') chime('sent')
+    if (next.status === 'sending' || next.status === 'waiting' || next.status === 'speaking') hint = null
+    lastStatus = next.status
+  }
+  showStatus()
+  const answerText = next.answer ? readable(next.answer.text) : ''
+  if (answerEl.textContent !== answerText) {
+    answerEl.textContent = answerText
+    answerEl.scrollTop = 0
+  }
+  if (next.answer && next.answer.at !== lastAnswerAt) {
+    // A new answer (not the one already shown when the panel loaded).
+    if (previous && previous.selected === next.selected) {
+      chime('answer')
+      answerEl.classList.remove('fresh')
+      void answerEl.offsetWidth
+      answerEl.classList.add('fresh')
+    }
+    lastAnswerAt = next.answer.at
+  }
+  answerEl.dataset.empty = bot ? `La respuesta de ${bot.name} va a aparecer acá.` : ''
+  // Stop applies to anything being read: another bot's answer or a bot name too.
+  updateCancel()
+  autoRead.checked = next.autoRead
+  notice.hidden = !next.notice
+  noticeText.textContent = next.notice ?? ''
+  if (next.focus && next.focus.at !== lastFocusAt) takeFocus(next.focus.at)
+}
+
+/** The voice picker: the voices to choose from, the selected bot's one marked. */
+function renderVoice(s: WalkieState, bot: string | null): void {
+  if (voiceSelect.options.length !== s.voiceOptions.length) {
+    voiceSelect.replaceChildren(
+      ...s.voiceOptions.map((v) => {
+        const option = document.createElement('option')
+        option.value = v.id
+        option.textContent = `${v.label} · ${v.gender === 'f' ? 'mujer' : 'hombre'}`
+        return option
+      })
+    )
+  }
+  const own = s.bots.find((b) => b.name === bot)?.voice ?? ''
+  if (document.activeElement !== voiceSelect && voiceSelect.value !== own) voiceSelect.value = own
+  voiceSelect.disabled = !bot
+}
+
+/** The bot's question: its buttons (the recommended one marked) and what Cross does. */
+let askShown = ''
+function renderAsk(s: WalkieState, bot: string | null): void {
+  const ask = s.ask
+  askBox.hidden = !ask || !bot
+  if (!ask || !bot) {
+    askShown = ''
+    return
+  }
+  const signature = JSON.stringify([bot, ask.eventId, ask.decisions])
+  if (signature === askShown) return
+  if (!askShown || !askShown.includes(ask.eventId)) chime('answer')
+  askShown = signature
+  askBot.textContent = bot
+  askContext.textContent = ask.context
+  askContext.hidden = !ask.context
+  askDecisions.replaceChildren(
+    ...ask.decisions.map((d, index) => {
+      const block = document.createElement('div')
+      block.className = 'decision'
+      const q = document.createElement('p')
+      q.className = 'ask-q'
+      q.textContent = d.question
+      const row = document.createElement('div')
+      row.className = 'options'
+      for (const o of d.options) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = o.recommended ? 'option recommended' : 'option'
+        if (o.recommended) {
+          const star = document.createElement('span')
+          star.className = 'option-star'
+          star.setAttribute('aria-hidden', 'true')
+          star.textContent = '★'
+          const label = document.createElement('span')
+          label.textContent = o.label
+          b.append(star, label)
+        } else {
+          b.textContent = o.label
+        }
+        b.title = o.recommended ? 'Opción marcada por el bot' : 'Elegir esta opción'
+        b.addEventListener('click', () => void call('ask.choose', { index, label: o.label, eventId: ask.eventId }))
+        row.append(b)
+      }
+      block.append(q, row)
+      return block
+    })
+  )
+  askHint.innerHTML = ask.canAccept
+    ? `<span class="ask-hint-item accept">${GLYPH_CROSS} acepta ★</span><span class="ask-hint-item">${GLYPH_SQUARE} respondé hablando</span>`
+    : `<span class="ask-hint-item">${GLYPH_SQUARE} respondé hablando, o tocá una opción</span>`
+}
+
+/** The status line: a local hint, else what the bot is doing, in Spanish. */
+function showStatus(): void {
+  const s = state
+  const line = hint ?? phaseHint ?? (s ? spanishStatus(s, listening) : '')
+  statusEl.textContent = line
+  statusEl.title = line
+  const busy = !hint && !phaseHint && !!s && (s.status === 'sending' || s.status === 'waiting')
+  statusEl.classList.toggle('dots', busy)
+}
+
+/** Markdown shown as calm text: emphasis and heading marks dropped, line breaks kept. */
+function readable(markdown: string): string {
+  return markdown
+    .replace(/^﻿/, '')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .trim()
+}
+
+async function call<T = WalkieState>(name: string, input?: unknown): Promise<T | null> {
+  try {
+    const answer = (await orca.plugin.request(name as never, input as never, { timeoutMs: 60_000 } as never)) as T
+    const s = answer && typeof answer === 'object' && 'state' in (answer as object) ? (answer as unknown as { state: WalkieState }).state : answer
+    if (s && typeof s === 'object' && 'bots' in (s as object)) render(s as unknown as WalkieState)
+    return answer
+  } catch (error) {
+    statusEl.dataset.status = 'error'
+    statusEl.textContent = `No se pudo: ${(error as Error).message}`
+    statusEl.title = statusEl.textContent
+    return null
+  }
+}
+
+/** Every edit goes to the worker at once, so Orca's Send shortcut sends what the box shows. */
+function syncDraft(): void {
+  if (box.value === synced) return
+  synced = box.value
+  void call('draft.set', { text: box.value, revision: ++revision })
+}
+
+/**
+ * Talk: focuses the message box. Dictation is the person's own Win+H (one controller button with
+ * DSX); the plugin never presses keys.
+ */
+function takeFocus(at = 0): void {
+  if (at) lastFocusAt = at
+  window.focus()
+  box.focus()
+  box.setSelectionRange(box.value.length, box.value.length)
+  const focused = document.hasFocus() && document.activeElement === box
+  if (at) void call('focus.done', { focused })
+  hint = focused ? null : 'Orca no está al frente: tocá el mensaje y presioná Win+H.'
+  showStatus()
+}
+
+/** Cancel (Circle) applies to a recording, an unsent message or a reading (see updateGuide). */
+function updateCancel(): void {
+  updateGuide()
+}
+
+let listening = false
+/** The local engine is the one listening (the panel's own meter is not needed). */
+let localListening = false
+/** The text of the box when a local recording started; the live preview goes after it. */
+let previewBase: string | null = null
+let phaseHint: string | null = null
+let smoothLevel = 0
+const meter = new MicMeter((level) => app.style.setProperty('--level', level.toFixed(3)))
+function setListening(on: boolean, local = false): void {
+  if (on === listening) return
+  listening = on
+  localListening = on && local
+  app.dataset.listening = on ? 'true' : 'false'
+  hint = null
+  if (on) {
+    chime('listen')
+    if (local) {
+      previewBase = box.value
+      smoothLevel = 0
+    } else {
+      void meter.start().then(() => {
+        // Voice typing types where the focus is: keep it in the box.
+        if (listening && document.activeElement !== box) box.focus()
+      })
+    }
+  } else {
+    meter.stop()
+    app.style.setProperty('--level', '0')
+    // The live preview goes; the final words arrive through the worker's draft.
+    if (previewBase !== null) {
+      box.value = synced
+      previewBase = null
+    }
+  }
+  updateGuide()
+  updateCancel()
+  showStatus()
+}
+
+/** The local engine's own states: loading the model (first use) and transcribing. */
+let phaseGuard: ReturnType<typeof setTimeout> | undefined
+function setPhase(reported: string): void {
+  // A worker that reloaded mid-transcription never says "idle": the panel lets go by itself.
+  clearTimeout(phaseGuard)
+  if (reported === 'loading' || reported === 'transcribing') phaseGuard = setTimeout(() => setPhase('idle'), 120_000)
+  enginePhase = reported === 'loading' ? 'loading' : reported === 'transcribing' ? 'transcribing' : 'idle'
+  phaseHint = reported === 'loading' ? 'Cargando modelo de voz…' : reported === 'transcribing' ? 'Transcribiendo…' : null
+  updateGuide()
+  showStatus()
+}
+
+async function run(action: PanelAction): Promise<void> {
+  hint = null
+  switch (action) {
+    case 'talk':
+      // The worker shows the panel, has the box take focus and turns voice typing on (or, while
+      // it listens, turns it off and sends).
+      {
+        const r = await call<{ result: string; listening: boolean }>('talk')
+        if (r && !r.listening && !listening && /not in front|could not take focus|press Win\+H/.test(r.result)) {
+          hint = 'No pude activar el dictado: presioná Win+H y hablá.'
+          showStatus()
+        }
+      }
+      return
+    case 'send': {
+      // While it listens, Send ends the recording first (the worker transcribes, then sends).
+      if (listening) {
+        await call('talk')
+        return
+      }
+      // The box is the truth while the panel is in use: send exactly what it shows now.
+      const text = box.value
+      if (!text.trim()) {
+        // Nothing typed: Cross accepts the bot's marked option when it asked something.
+        if (state?.ask) {
+          await call('ask.accept', { eventId: state.ask.eventId })
+          return
+        }
+        hint = 'No hay nada para enviar: □ y hablá primero.'
+        showStatus()
+        return
+      }
+      syncDraft()
+      const result = await call<{ outcome: SendOutcome; state: WalkieState }>('send', { text, revision })
+      if (result?.outcome === 'busy' || result?.outcome === 'already') {
+        hint = result.outcome === 'busy' ? 'Todavía enviando…' : 'Ya se envió.'
+        showStatus()
+      }
+      // Sent (by this press or the shortcut of the same one): clear only what was sent; text typed
+      // meanwhile, or a failed send, stays.
+      if ((result?.outcome === 'sent' || result?.outcome === 'already') && box.value === text) {
+        box.value = ''
+        syncDraft()
+      }
+      return
+    }
+    case 'listen':
+      await call('listen')
+      return
+    case 'stop':
+      await call('stop')
+      return
+    case 'cancel':
+      await call('cancel')
+      return
+    case 'previousBot':
+      await call('bot.step', { delta: -1 })
+      return
+    case 'nextBot':
+      await call('bot.step', { delta: 1 })
+      return
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  const action = actionFor({
+    code: e.code,
+    key: e.key,
+    ctrlKey: e.ctrlKey,
+    altKey: e.altKey,
+    shiftKey: e.shiftKey,
+    metaKey: e.metaKey,
+    repeat: e.repeat,
+    isComposing: e.isComposing,
+    altGraph: e.getModifierState('AltGraph')
+  })
+  if (!action) return
+  if (action === 'stop' && !state?.speaking) return
+  // This press is the panel's: Orca's shortcut for it, if it also fires, is dropped.
+  e.preventDefault()
+  e.stopPropagation()
+  void run(action)
+})
+
+box.addEventListener('input', () => {
+  syncDraft()
+  updateGuide()
+  updateCancel()
+})
+buttons.prev.addEventListener('click', () => void run('previousBot'))
+buttons.next.addEventListener('click', () => void run('nextBot'))
+buttons.talk.addEventListener('click', () => void run('talk'))
+buttons.send.addEventListener('click', () => void run('send'))
+buttons.listen.addEventListener('click', () => void run('listen'))
+buttons.cancel.addEventListener('click', () => void run('cancel'))
+voiceSelect.addEventListener('change', () => {
+  if (state?.selected) void call('voice.set', { bot: state.selected, voice: voiceSelect.value })
+})
+autoRead.addEventListener('change', () => void call('autoRead.set', { value: autoRead.checked }))
+$('notice-close').addEventListener('click', () => void call('notice.dismiss'))
+
+orca.plugin.on('state', (next) => render(next as WalkieState))
+orca.plugin.on('listening', (payload) => {
+  const p = payload as { on: boolean; local?: boolean }
+  setListening(p.on, p.local === true)
+})
+orca.plugin.on('level', (payload) => {
+  if (!localListening) return
+  smoothLevel = smoothLevel * 0.68 + Math.min(1, (payload as { rms: number }).rms * 8) * 0.32
+  app.style.setProperty('--level', smoothLevel.toFixed(3))
+})
+orca.plugin.on('partial', (payload) => {
+  if (!localListening || previewBase === null) return
+  const words = (payload as { text: string }).text.trim()
+  box.value = previewBase.trimEnd() ? `${previewBase.trimEnd()} ${words}` : words
+  box.scrollTop = box.scrollHeight
+  updateGuide()
+})
+const DONE_WORD = { discarded: 'Descartado.', deleted: 'Borrado.', stopped: 'Callado.' } as const
+orca.plugin.on('cancelled', (payload) => {
+  chime('cancel')
+  const said = DONE_WORD[(payload as { what?: keyof typeof DONE_WORD }).what ?? 'discarded'] ?? 'Listo.'
+  hint = said
+  showStatus()
+  setTimeout(() => {
+    if (hint === said) {
+      hint = null
+      showStatus()
+    }
+  }, 2000)
+})
+orca.plugin.on('phase', (payload) => setPhase((payload as { phase: string }).phase))
+orca.plugin.on('focus', (payload) => {
+  const f = payload as { at: number }
+  if (f.at !== lastFocusAt) {
+    if (!listening) chime('open')
+    takeFocus(f.at)
+  }
+})
+
+void (async () => {
+  const first = await call('state.get')
+  const on = await call<{ on: boolean; local?: boolean; phase?: string }>('listening.get')
+  if (on) {
+    setListening(on.on, on.local === true)
+    if (on.phase && on.phase !== 'idle') setPhase(on.phase)
+  }
+  if (first) {
+    box.value = first.draft
+    synced = first.draft
+    updateGuide()
+    if (!first.bots.length) void call('bots.refresh')
+  }
+})()
