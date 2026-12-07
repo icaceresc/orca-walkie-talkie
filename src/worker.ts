@@ -12,6 +12,7 @@ import { DualSensePad, FeedbackTracker, gainOf, type PadButton, type PadOutputs,
 import { importOnce, IMPORT_FILE } from './importer.ts'
 import { PRODUCT, t, type MessageKey } from '../panel/i18n.ts'
 import { Overlay, type OverlayHelper } from './overlay.ts'
+import { hidHidePath, hidHideRunner, PadLock, type PadLockResult } from './padlock.ts'
 import type { RequestHandler } from './overlay-server.ts'
 import path from 'node:path'
 import { Speaker } from './speaker.ts'
@@ -30,6 +31,8 @@ const STATUS_ITEM = 'walkie'
 export const DEDUPE_MS = 300
 /** A second open/close press this soon after the first is its echo (the touchpad read directly and DSX's F13). */
 export const OPEN_ECHO_MS = 400
+/** The panel reports being shown every ~2 s; silence for this long means it is closed. */
+export const PANEL_SEEN_MS = 6_000
 
 /** The Windows-wide hotkey: calls `onPress` for each press; `front` moves a window forward. */
 export type HotkeyPort = {
@@ -73,7 +76,12 @@ export type WorkerDeps = Pick<CoreDeps, 'voice' | 'now' | 'setTimer' | 'sleep'> 
   pad?: () => PadPort
   /** Makes the overlay over other apps; absent in tests and on other platforms (the open key then brings Orca forward). */
   overlay?: (config: OverlayConfig) => OverlayPort
+  /** Hides the controller from the game while the overlay is open (src/padlock.ts); absent in tests and without HidHide. */
+  padLock?: () => PadLockPort | null
 }
+
+/** The pad lock as the worker uses it; tests pass a fake. */
+export type PadLockPort = { engage(): Promise<PadLockResult>; release(): Promise<void>; recover(): Promise<void> }
 
 const TONE = { idle: 'neutral', sending: 'accent', waiting: 'accent', speaking: 'success', error: 'danger' } as const
 const WORD = { sending: 'bar.sending', waiting: 'bar.waiting', speaking: 'bar.speaking', error: 'bar.error' } as const
@@ -83,6 +91,7 @@ let currentHotkey: HotkeyPort | null = null
 let currentStt: SttPort | null = null
 let currentPad: PadPort | null = null
 let currentOverlay: OverlayPort | null = null
+let currentPadLock: PadLockPort | null = null
 
 export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message: string) => void) => WorkerDeps) {
   return async function activate(orca: OrcaWorkerApi): Promise<void> {
@@ -188,12 +197,20 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       if (listening || finishing || starting || startingWin) return c.state()
       if (!fresh('cross')) return c.state()
       const { outcome, state } = await c.acceptAsk(typeof eventId === 'string' ? eventId : undefined)
-      if (outcome === 'answered') padSay('accepted')
+      padSay(outcome === 'answered' ? 'accepted' : outcome === 'picked' || outcome === 'ticked' ? 'switched' : 'blocked')
       return state
     })
+    panels.handle('ask.submit', async ({ eventId }) => {
+      if (listening || finishing || starting || startingWin) return c.state()
+      const { outcome, state } = await c.submitTicked(typeof eventId === 'string' ? eventId : undefined)
+      padSay(outcome === 'answered' ? 'accepted' : outcome === 'picked' ? 'switched' : 'blocked')
+      return state
+    })
+    panels.handle('ask.move', ({ direction }) => c.askMove(direction === 'left' || direction === 'right' || direction === 'up' || direction === 'down' ? direction : 'down').state)
+    panels.handle('ask.goto', ({ index }) => c.askGoto(Number(index)).state)
     panels.handle('ask.choose', async ({ index, label, eventId }) => {
       const { outcome, state } = await c.chooseOption(Number(index) || 0, String(label ?? ''), typeof eventId === 'string' ? eventId : undefined)
-      if (outcome === 'answered') padSay('accepted')
+      padSay(outcome === 'answered' ? 'accepted' : outcome === 'picked' || outcome === 'ticked' ? 'switched' : 'blocked')
       return state
     })
     panels.handle('bot.step', ({ delta }) => {
@@ -318,12 +335,15 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         // An empty recording was refused when it ended (cyan, then amber): one "no" per press.
         if (!alreadyRefused) padSay('blocked')
       }
+      // The words answered a question: the whole of it (accepted) or one decision of it.
+      if (outcome === 'answered') padSay('accepted')
+      else if (outcome === 'picked') padSay('switched')
       return outcome === 'busy' ? t(c.ui, 'cmd.stillSending') : outcome === 'already' ? t(c.ui, 'cmd.alreadySent') : detail(state)
     }
     /**
-     * Cross: with words in the box it sends them; with none it accepts the recommended option of
-     * the question the selected bot has put to its owner ("Needs you"), else it says there is
-     * nothing to send. Square (talk again) is what records and sends by voice.
+     * Cross: with words in the box it sends them; with none it chooses the highlighted option of
+     * the question the selected bot has put to its owner ("Needs you"; it ticks in a multiple one),
+     * else it says there is nothing to send. Square (talk again) is what records and sends by voice.
      */
     const crossAction = async (): Promise<string> => {
       if (!fresh('cross')) return say('cmd.repeated')
@@ -334,6 +354,10 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         if (outcome === 'answered') {
           padSay('accepted')
           return t(c.ui, 'cmd.answered', { bot: state.selected ?? '' })
+        }
+        if (outcome === 'picked' || outcome === 'ticked') {
+          padSay('switched')
+          return detail(state)
         }
         if (outcome === 'busy') return t(c.ui, 'cmd.stillSending')
         if (outcome === 'no-recommended') {
@@ -429,6 +453,12 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         endIfIdle()
         return c.state()
       }
+      // A multiple question with options ticked: Triangle confirms them instead of reading again.
+      if (!c.state().draft.trim() && c.canSubmitTicked && !finishing && !starting && !startingWin) {
+        const { outcome, state } = await c.submitTicked()
+        padSay(outcome === 'answered' ? 'accepted' : outcome === 'picked' ? 'switched' : 'blocked')
+        return state
+      }
       return c.listen()
     }
     panels.handle('listen', () => (fresh('listen') ? listenOrKeep() : c.state()))
@@ -510,13 +540,30 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         .catch((error) => orca.log(`${action} ${from} failed: ${(error as Error).message}`))
     }
 
+    /** The D-pad moves on a question, only while the person can see it: the overlay, or Orca in front with the panel open. */
+    let panelVisible = false
+    let panelSeenAt = -Infinity
+    panels.handle('ui.visible', ({ visible }) => {
+      panelVisible = visible === true
+      panelSeenAt = now()
+      return { ok: true as const }
+    })
+    /** The panel said it is shown, a moment ago (it says so every couple of seconds while it lives). */
+    const panelOpen = () => panelVisible && now() - panelSeenAt < PANEL_SEEN_MS
+    const dpad = (button: PadButton, orcaFront: boolean) => {
+      const direction = button === 'up' || button === 'down' || button === 'left' || button === 'right' ? button : null
+      if (!direction || !c.state().ask) return
+      if (!overlay?.isOpen && !(orcaFront && panelOpen())) return orca.log(`D-pad ${direction} ignored: the panel is not open`)
+      const { moved } = c.askMove(direction)
+      padSay(moved ? 'switched' : 'blocked')
+    }
     /** When the open/close key last ran; a second one inside OPEN_ECHO_MS is the same touchpad press seen twice. */
     let lastOpenAt = -Infinity
     // ---- DualSense directo (src/pad.ts; nothing happens without walkie-pad.exe or a controller) ----
     // Buttons read straight from the controller run the same actions as the F-keys; the touchpad
     // presses the open/close key (F13) so the key helper, which owns it, brings Orca forward. The
     // controller answers each step with a short vibration and lightbar colour (setting padFeedback).
-    const PAD_ACTIONS: Record<PadButton, HotkeyAction> = { square: 'talk', cross: 'send', triangle: 'listen', circle: 'cancel', l1: 'previousBot', r1: 'nextBot', touchpad: 'open' }
+    const PAD_ACTIONS: Partial<Record<PadButton, HotkeyAction>> = { square: 'talk', cross: 'send', triangle: 'listen', circle: 'cancel', l1: 'previousBot', r1: 'nextBot', touchpad: 'open' }
     currentPad?.dispose()
     const pad = deps.pad?.() ?? null
     currentPad = pad
@@ -568,6 +615,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     c.onArrival(() => pad?.feedback('ready', padOutputs))
     pad?.onPress((press) => {
       const action = PAD_ACTIONS[press.button]
+      if (!action) return dpad(press.button, press.orcaFront)
       if (action !== 'open') return runKey(action, press.orcaFront, 'button')
       // DSX may still map the touchpad to F13 too: one open/close per press, whichever arrives first.
       if (now() - lastOpenAt < OPEN_ECHO_MS) return orca.log('touchpad: the open/close key just ran; not pressing it again')
@@ -583,6 +631,11 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     currentHotkey = null
     void currentOverlay?.close().catch(() => {})
     currentOverlay = null
+    void currentPadLock?.release().catch(() => {})
+    const padLock = deps.padLock?.() ?? null
+    currentPadLock = padLock
+    // A start: whatever an earlier run left hidden (it was stopped while the overlay was open) is shown again.
+    void padLock?.recover().catch(() => {})
     if (deps.hotkey) {
       let port: HotkeyPort | null = null
       const layer = new Layer({
@@ -601,7 +654,10 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         handlers,
         locale: () => c.ui,
         log: (message) => orca.log(message),
-        onClosed: (previous) => orca.log(`overlay closed${previous ? `; focus back to ${previous}` : ''}`)
+        onClosed: (previous) => {
+          orca.log(`overlay closed${previous ? `; focus back to ${previous}` : ''}`)
+          void padLock?.release().catch(() => {})
+        }
       }) ?? null
       currentOverlay = overlay
       port = deps.hotkey((press) => {
@@ -624,6 +680,11 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
               .open(press.foreground)
               .then(async (result) => {
                 orca.log(`open/close key: overlay ${result}`)
+                // The game stops hearing the controller while the overlay is open (HidHide, only for that time).
+                if (result === 'opened' && padLock && c.currentSettings.overlayPadLock !== 'off') {
+                  await padLock.engage().then((locked) => orca.log(`pad lock: ${locked}`)).catch(() => {})
+                  if (!over.isOpen) void padLock.release().catch(() => {})
+                }
                 // The overlay could not open (no browser, no picture of the screen): the old way, Orca forward.
                 if (result === 'failed') return orca.log(`open/close key: ${await layer.press(press)}`)
               })
@@ -715,6 +776,15 @@ const activate = createActivate((orca, notice) => {
               onClosed: config.onClosed
             })
         : undefined,
+    padLock: () => {
+      const exe = process.platform === 'win32' && process.env.LOCALAPPDATA ? hidHidePath() : null
+      if (!exe) return null
+      return new PadLock({
+        file: path.join(process.env.LOCALAPPDATA!, 'walkie', 'padlock.json'),
+        log,
+        run: hidHideRunner(exe)
+      })
+    },
     hotkey:
       process.platform === 'win32'
         ? (onPress) => {
@@ -737,6 +807,8 @@ export async function deactivate(): Promise<void> {
   current = null
   await currentOverlay?.close().catch(() => false)
   currentOverlay = null
+  await currentPadLock?.release().catch(() => {})
+  currentPadLock = null
   currentHotkey?.dispose()
   currentHotkey = null
   await core?.dispose()

@@ -84,7 +84,7 @@ test('each button bit, USB and both Bluetooth reports', () => {
 
 test('d-pad, L2/R2, options, PS and mic are not buttons of the plugin', () => {
   // Hat 0 (up), L2|R2|create|options|L3|R3, PS|mute.
-  assert.deepEqual([...parseButtons(usb(0x00, 0xfc, 0x05), 'usb')!], [])
+  assert.deepEqual([...parseButtons(usb(0x08, 0xfc, 0x05), 'usb')!], [])
   // Simple Bluetooth report: the counter in byte 7's high bits is not a button.
   assert.deepEqual([...parseButtons(btSimple(0x08, 0, 0xfc), 'bt')!], [])
 })
@@ -765,4 +765,23 @@ test('0.5.1 intensity: soft is the old strength, medium (default) doubles it, st
   const p = new FeedbackPlayer((s, done) => { writes.push(s); done(true) }, c.timers)
   p.play('ready', { rumble: true, light: true, gain: 2 })
   assert.deepEqual(writes[0], { rumble: { left: 0, right: 220 }, light: PATTERNS.ready.light! })
+})
+
+test('1.2.0: the D-pad is the hat switch in the low nibble of the first button byte; a diagonal is two directions', () => {
+  const dirs = (b0: number) => [...parseButtons(usb(b0), 'usb')!].sort()
+  assert.deepEqual(dirs(0x08), [])
+  assert.deepEqual(dirs(0x00), ['up'])
+  assert.deepEqual(dirs(0x02), ['right'])
+  assert.deepEqual(dirs(0x04), ['down'])
+  assert.deepEqual(dirs(0x06), ['left'])
+  assert.deepEqual(dirs(0x01), ['right', 'up'])
+  assert.deepEqual(dirs(0x05), ['down', 'left'])
+  // Face buttons share the byte: Cross with the D-pad down.
+  assert.deepEqual(dirs(0x24), ['cross', 'down'])
+  // Over Bluetooth, full and simple reports.
+  assert.deepEqual([...parseButtons(btFull(0x06), 'bt')!], ['left'])
+  assert.deepEqual([...parseButtons(btSimple(0x02), 'bt')!], ['right'])
+  // A press is a direction going down; holding it is not another press.
+  assert.deepEqual(newlyPressed(new Set(['up']), new Set(['up', 'right'])), ['right'])
+  assert.deepEqual(newlyPressed(new Set(['up']), new Set(['up'])), [])
 })

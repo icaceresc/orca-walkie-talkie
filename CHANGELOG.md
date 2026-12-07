@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.2.0
+
+Answer a bot's questions with the D-pad, pick several options, answer by voice, and a quiet game
+behind the overlay. The final logo.
+
+- **D-pad on a question** (only with the panel or the overlay open; with it closed the D-pad does
+  nothing, so it never bothers a game): left / right change to another question of the card, with a
+  counter ("1 of 2"); up / down move between the options; Cross chooses the highlighted one. The
+  recommended option starts highlighted; with none marked, Cross asks you to move first instead of
+  choosing blind. The last question sends the whole answer to the chat where it was asked.
+- **Several options.** Orca's questions can allow several answers (`--multi`); then Cross ticks and
+  unticks, and Triangle (or the panel's Confirm button) sends the ticked set.
+- **Answer by voice.** Square answers the question on screen. Changed: while a question is open,
+  words sent from the box now answer it (in its chat, with its title); before they went as a plain
+  message beside it.
+- **The game does not hear the controller while the overlay is open.** Only for that time, DSX's
+  virtual Xbox 360 pad is hidden from the game with HidHide, and shown again when the overlay
+  closes (or at the next start). Nothing is changed for good in DSX or HidHide. New setting
+  **Controller while the overlay is open**. The game sees the pad disconnect and reconnect.
+- The final logo: plugin icon, panel and overlay, READMEs and the social preview.
+- Command title: Cross chooses the highlighted option instead of accepting the recommended one.
+
 ## 1.1.0
 
 An overlay over other apps.

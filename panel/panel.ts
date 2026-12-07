@@ -68,6 +68,9 @@ const GLYPH_CROSS =
 const GLYPH_SQUARE =
   '<span class="glyph square mini" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3.5" y="3.5" width="9" height="9" rx="1.4"/></svg></span>'
 
+const GLYPH_TRIANGLE =
+  '<span class="glyph triangle mini" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M8 3.2l5 8.8H3z"/></svg></span>'
+
 /** A bot's Orca picture (scaled small) and color; `null` image: it has none, the initial is shown. */
 type Portrait = { color: string | null; image: string | null }
 const portraits = new Map<string, Portrait>()
@@ -123,7 +126,9 @@ function updateGuide(): void {
     hasText: Boolean(box.value.trim()),
     hasAnswer: Boolean(state?.answer),
     speaking: Boolean(state?.speaking),
-    canAccept: Boolean(state?.ask?.canAccept)
+    canAccept: Boolean(state?.ask?.canAccept),
+    askMulti: Boolean(state?.ask?.decisions[state.ask.current]?.multi),
+    askTicked: state?.ask?.decisions[state.ask.current]?.ticked.length ?? 0
   }
   const guide = guideFor(input, lang)
   const accepting = Boolean(state?.ask && !input.hasText && !listening)
@@ -286,7 +291,7 @@ function renderVoice(s: WalkieState, bot: string | null): void {
   voiceSelect.disabled = !bot
 }
 
-/** The bot's question: its buttons (the recommended one marked) and what Cross does. */
+/** The bot's question: the decision on screen with its options (the recommended one starred, the highlighted one outlined) and what each button does. */
 let askShown = ''
 function renderAsk(s: WalkieState, bot: string | null): void {
   const ask = s.ask
@@ -295,48 +300,118 @@ function renderAsk(s: WalkieState, bot: string | null): void {
     askShown = ''
     return
   }
-  const signature = JSON.stringify([bot, ask.eventId, ask.decisions, lang])
+  const signature = JSON.stringify([bot, ask.eventId, ask.decisions, ask.current, ask.cursor, lang])
   if (signature === askShown) return
   if (!askShown || !askShown.includes(ask.eventId)) chime('answer')
   askShown = signature
   askBot.textContent = bot
   askContext.textContent = ask.context
   askContext.hidden = !ask.context
-  askDecisions.replaceChildren(
-    ...ask.decisions.map((d, index) => {
-      const block = document.createElement('div')
-      block.className = 'decision'
-      const q = document.createElement('p')
-      q.className = 'ask-q'
-      q.textContent = d.question
-      const row = document.createElement('div')
-      row.className = 'options'
-      for (const o of d.options) {
-        const b = document.createElement('button')
-        b.type = 'button'
-        b.className = o.recommended ? 'option recommended' : 'option'
-        if (o.recommended) {
-          const star = document.createElement('span')
-          star.className = 'option-star'
-          star.setAttribute('aria-hidden', 'true')
-          star.textContent = '★'
-          const label = document.createElement('span')
-          label.textContent = o.label
-          b.append(star, label)
-        } else {
-          b.textContent = o.label
-        }
-        b.title = t(lang, o.recommended ? 'panel.optionMarked' : 'panel.optionChoose')
-        b.addEventListener('click', () => void call('ask.choose', { index, label: o.label, eventId: ask.eventId }))
-        row.append(b)
-      }
-      block.append(q, row)
-      return block
+  const total = ask.decisions.length
+  const index = Math.min(ask.current, total - 1)
+  const d = ask.decisions[index]
+  const nodes: HTMLElement[] = []
+  if (total > 1) {
+    // "1 of 2": the place in the card; the arrows (or the D-pad's left and right) change the question.
+    const bar = document.createElement('div')
+    bar.className = 'ask-nav'
+    const prev = document.createElement('button')
+    prev.type = 'button'
+    prev.className = 'ask-step'
+    prev.textContent = '‹'
+    prev.setAttribute('aria-label', t(lang, 'panel.prev'))
+    prev.addEventListener('click', () => void call('ask.goto', { index: (index + total - 1) % total }))
+    const place = document.createElement('span')
+    place.className = 'ask-of'
+    place.textContent = t(lang, 'panel.askOf', { n: String(index + 1), total: String(total) })
+    const dots = document.createElement('span')
+    dots.className = 'ask-dots'
+    ask.decisions.forEach((x, i) => {
+      const dot = document.createElement('button')
+      dot.type = 'button'
+      dot.className = 'ask-dot'
+      dot.dataset.current = i === index ? 'true' : 'false'
+      dot.dataset.done = x.picked ? 'true' : 'false'
+      dot.title = `${t(lang, 'panel.askTab', { n: String(i + 1) })}${x.picked ? ` · ${t(lang, 'panel.askPicked')}` : ''}`
+      dot.addEventListener('click', () => void call('ask.goto', { index: i }))
+      dots.append(dot)
     })
-  )
-  askHint.innerHTML = ask.canAccept
-    ? `<span class="ask-hint-item accept">${GLYPH_CROSS} ${t(lang, 'panel.askAccept')}</span><span class="ask-hint-item">${GLYPH_SQUARE} ${t(lang, 'panel.askSpeak')}</span>`
-    : `<span class="ask-hint-item">${GLYPH_SQUARE} ${t(lang, 'panel.askSpeakOrTap')}</span>`
+    const next = document.createElement('button')
+    next.type = 'button'
+    next.className = 'ask-step'
+    next.textContent = '›'
+    next.setAttribute('aria-label', t(lang, 'panel.next'))
+    next.addEventListener('click', () => void call('ask.goto', { index: (index + 1) % total }))
+    bar.append(prev, place, dots, next)
+    nodes.push(bar)
+  }
+  const block = document.createElement('div')
+  block.className = 'decision'
+  const q = document.createElement('p')
+  q.className = 'ask-q'
+  q.textContent = d.question
+  block.append(q)
+  if (d.multi) {
+    const note = document.createElement('p')
+    note.className = 'ask-multi'
+    note.textContent = t(lang, 'panel.askMulti')
+    block.append(note)
+  }
+  const row = document.createElement('div')
+  row.className = 'options'
+  d.options.forEach((o, at) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    const ticked = d.ticked.includes(at)
+    const chosen = Boolean(d.picked?.length === 1 && d.picked[0] === o.label)
+    b.className = ['option', o.recommended ? 'recommended' : '', at === ask.cursor ? 'cursor' : '', ticked ? 'ticked' : '', chosen ? 'chosen' : ''].filter(Boolean).join(' ')
+    if (d.multi) {
+      b.setAttribute('role', 'checkbox')
+      b.setAttribute('aria-checked', ticked ? 'true' : 'false')
+      const box = document.createElement('span')
+      box.className = 'option-box'
+      box.setAttribute('aria-hidden', 'true')
+      box.textContent = ticked ? '☑' : '☐'
+      b.append(box)
+    }
+    if (o.recommended) {
+      const star = document.createElement('span')
+      star.className = 'option-star'
+      star.setAttribute('aria-hidden', 'true')
+      star.textContent = '★'
+      b.append(star)
+    }
+    const label = document.createElement('span')
+    label.textContent = o.label
+    b.append(label)
+    b.title = t(lang, o.recommended ? 'panel.optionMarked' : 'panel.optionChoose')
+    b.addEventListener('click', () => void call('ask.choose', { index, label: o.label, eventId: ask.eventId }))
+    row.append(b)
+  })
+  block.append(row)
+  if (d.picked && !d.multi) {
+    const done = document.createElement('p')
+    done.className = 'ask-picked'
+    done.textContent = `${t(lang, 'panel.askPicked')}: ${d.picked.join(', ')}`
+    block.append(done)
+  }
+  if (d.multi && d.ticked.length) {
+    const ok = document.createElement('button')
+    ok.type = 'button'
+    ok.className = 'ask-confirm'
+    ok.textContent = `${t(lang, 'panel.askConfirmButton')} (${d.ticked.length})`
+    ok.addEventListener('click', () => void call('ask.submit', { eventId: ask.eventId }))
+    block.append(ok)
+  }
+  nodes.push(block)
+  askDecisions.replaceChildren(...nodes)
+  const chooseText = d.multi ? 'panel.askTick' : 'panel.askChoose'
+  askHint.innerHTML = [
+    total > 1 || d.options.length > 1 ? `<span class="ask-hint-item">↕${total > 1 ? '↔' : ''} ${t(lang, 'panel.askMove')}</span>` : '',
+    ask.canAccept ? `<span class="ask-hint-item accept">${GLYPH_CROSS} ${t(lang, chooseText)}</span>` : '',
+    d.multi && d.ticked.length ? `<span class="ask-hint-item">${GLYPH_TRIANGLE} ${t(lang, 'panel.askConfirm')}</span>` : '',
+    `<span class="ask-hint-item">${GLYPH_SQUARE} ${t(lang, ask.canAccept ? 'panel.askSpeak' : 'panel.askSpeakOrTap')}</span>`
+  ].join('')
 }
 
 /** The status line: a local hint, else what the bot is doing. */
@@ -491,13 +566,18 @@ async function run(action: PanelAction): Promise<void> {
       }
       // Sent (by this press or the shortcut of the same one): clear only what was sent; text typed
       // meanwhile, or a failed send, stays.
-      if ((result?.outcome === 'sent' || result?.outcome === 'already') && box.value === text) {
+      if ((result?.outcome === 'sent' || result?.outcome === 'already' || result?.outcome === 'answered' || result?.outcome === 'picked') && box.value === text) {
         box.value = ''
         syncDraft()
       }
       return
     }
     case 'listen':
+      // A multiple question with options ticked: Triangle confirms them instead of reading again.
+      if (state?.ask && !box.value.trim() && !listening && state.ask.decisions[state.ask.current]?.multi && state.ask.decisions[state.ask.current].ticked.length) {
+        await call('ask.submit', { eventId: state.ask.eventId })
+        return
+      }
       await call('listen')
       return
     case 'stop':
@@ -515,7 +595,17 @@ async function run(action: PanelAction): Promise<void> {
   }
 }
 
+const ARROWS: Record<string, 'left' | 'right' | 'up' | 'down'> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }
 document.addEventListener('keydown', (e) => {
+  // The arrow keys move on a question like the D-pad does, unless the person is typing or choosing a voice.
+  const arrow = ARROWS[e.key]
+  const target = e.target as HTMLElement | null
+  const typing = Boolean(target && (target === box || target.tagName === 'SELECT' || target.tagName === 'INPUT' || target.isContentEditable))
+  if (arrow && state?.ask && !typing && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+    e.preventDefault()
+    void call('ask.move', { direction: arrow })
+    return
+  }
   const action = actionFor({
     code: e.code,
     key: e.key,
@@ -591,10 +681,18 @@ orca.plugin.on('focus', (payload) => {
   }
 })
 
+const VISIBLE_PING_MS = 2_000
+// Tell the worker whether the panel can be seen: the D-pad only moves on a question then.
+const reportVisible = () => void call('ui.visible', { visible: document.visibilityState === 'visible' })
+document.addEventListener('visibilitychange', reportVisible)
+// A panel that was closed stops saying so: the worker takes a silence of a few seconds as hidden.
+setInterval(reportVisible, VISIBLE_PING_MS)
+
 paintStatic()
 void (async () => {
   // Tell the worker Orca's language (it keeps it for the status bar and its messages), then ask for the state.
   await call('ui.locale', { locale: orca.locale ?? '' })
+  reportVisible()
   const first = await call('state.get')
   const on = await call<{ on: boolean; local?: boolean; phase?: string }>('listening.get')
   if (on) {

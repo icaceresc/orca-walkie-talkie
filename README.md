@@ -2,6 +2,8 @@
   <img src="docs/flags/gb.svg" height="14" alt="United Kingdom flag"> <b>English</b> &nbsp;·&nbsp; <img src="docs/flags/py.svg" height="14" alt="Paraguay flag"> <a href="README.es.md">Español</a>
 </p>
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="panel/logo.svg"><img src="docs/logo-claro.svg" width="96" height="96" alt="Walkie Talkie for Orca logo"></picture></p>
+
 <h1 align="center">Walkie Talkie for Orca</h1>
 
 <p align="center"><b>Talk to your Orca Bots with your voice, and hear them answer.</b><br>
@@ -28,9 +30,15 @@ goes to the bot you picked, and the answer is read aloud in the bot's own voice.
 4. **Circle** always names what it does right now: *Descartar* while recording, *Borrar* with an
    unsent message, *Callar* while an answer is read. With nothing to do it is dimmed.
 5. **Listen**: the answer is read aloud when it arrives (Auto-read), or again on demand.
-6. **Answer a bot's question with Cross.** When a bot asks you something in Orca, the panel shows
-   the options and reads the question aloud (with Auto-read on); with the box empty, Cross accepts
-   the option the bot marked as recommended. If none is marked, Cross does nothing but say so.
+6. **Answer a bot's question with the D-pad and Cross.** When a bot asks you something in Orca,
+   the panel shows the options and reads the question aloud (with Auto-read on). The recommended
+   option starts highlighted. **Up / down** move between the options, **left / right** change to
+   another question of the same card (with its counter, "1 of 2"), and **Cross** chooses the
+   highlighted option; after the last question the answer goes to the bot's chat. If the bot allows
+   several options, Cross ticks and unticks and **Triangle** confirms the ticked set. If no option
+   is marked as recommended, Cross asks you to move first: nothing is chosen blind.
+   **Square** answers the question on screen by voice: whatever you say goes as the answer to that
+   question, in the chat where it was asked.
 
 The panel shows one step at a time (Escuchando, Transcribiendo, Pensando, Hablando) with one colour
 per step; the controller's light follows the same family of colours (see DualSense below). The panel itself is in Spanish; the answers
@@ -41,16 +49,30 @@ are read in Spanish or English, whichever language they are written in.
 | Button | While you record | The rest of the time |
 | --- | --- | --- |
 | □ Square | send | start talking |
-| ✕ Cross | send | send the words in the box, or accept a bot's recommended option |
-| △ Triangle | stop, keep the text | listen to the answer again / stop reading |
+| ✕ Cross | send | send the words in the box, or choose the highlighted option of a bot's question |
+| △ Triangle | stop, keep the text | listen to the answer again / stop reading; confirm the ticked options of a multiple question |
+| D-pad ↑ ↓ | nothing | move between a question's options (only with the panel open) |
+| D-pad ← → | nothing | change question (only with the panel open) |
 | ○ Circle | throw the audio away | delete the words in the box / stop reading |
 | L1 / R1 | previous / next bot | previous / next bot |
 | Touchpad | open / close the panel | open / close the panel (from any window) |
 
 Conditions: all the buttons except the touchpad act only while Orca is in front (L1 and R1 too). Pressing the touchpad while recording stops the recording and keeps what was heard in the message box. The touchpad needs
-the open/close key (F13 or the free one the panel names) to be registered. Cross accepts a bot's
-question only when the question has a recommended option for every decision and the answer can be
-sent to the chat where it was asked.
+the open/close key (F13 or the free one the panel names) to be registered. Cross answers a bot's
+question only when the answer can be sent to the chat where it was asked. The D-pad does nothing
+while the panel is closed (or hidden), so it never gets in the way in a game; with the panel open
+it acts like the other buttons.
+
+### While the overlay is open, the game does not hear the controller
+
+With the overlay open over a game, a button pressed on the panel would also reach the game. So,
+only while the overlay is open, the plugin hides DSX's virtual Xbox 360 pad from the game with
+[HidHide](https://github.com/nefarius/HidHide), and shows it again when the overlay closes (also at
+the next start, if Orca was closed in between). Nothing is changed for good in DSX or HidHide.
+Limits: it needs HidHide installed with its hiding switched on (otherwise it does nothing and the
+game keeps the controller); the game sees the pad disconnect and reconnect (some games show a
+notice); a pad that does not go through DSX's virtual pad is not hidden. The setting **Controller
+while the overlay is open** turns it off.
 
 ## Requirements
 

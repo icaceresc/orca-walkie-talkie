@@ -81,8 +81,12 @@ export type GuideInput = {
   hasAnswer: boolean
   /** Some bot's voice is being read aloud right now (not only the selected one's). */
   speaking?: boolean
-  /** The selected bot asked a question and Cross can accept its marked option. */
+  /** The selected bot asked a question and Cross can choose its highlighted option. */
   canAccept: boolean
+  /** The decision on screen lets several options be ticked. */
+  askMulti?: boolean
+  /** Options ticked so far in it (Triangle then confirms them). */
+  askTicked?: number
 }
 
 /**
@@ -102,7 +106,7 @@ export function guideFor(i: GuideInput, lang: Lang): Guide {
 }
 
 function phaseGuide(i: GuideInput, lang: Lang): Guide {
-  const v = (key: 'send' | 'keepText' | 'discard' | 'talk' | 'listen' | 'silence' | 'delete' | 'answer' | 'accept' | 'continue') => t(lang, `verb.${key}`)
+  const v = (key: 'send' | 'keepText' | 'discard' | 'talk' | 'listen' | 'silence' | 'delete' | 'answer' | 'choose' | 'tick' | 'confirm' | 'continue') => t(lang, `verb.${key}`)
   switch (i.phase) {
     case 'listening':
       return { talk: v('send'), send: v('send'), listen: v('keepText'), cancel: v('discard') }
@@ -118,8 +122,8 @@ function phaseGuide(i: GuideInput, lang: Lang): Guide {
     case 'asking':
       return {
         talk: v('answer'),
-        send: i.hasText ? v('send') : i.canAccept ? v('accept') : null,
-        listen: i.hasAnswer ? v('listen') : null,
+        send: i.hasText ? v('send') : i.canAccept ? v(i.askMulti ? 'tick' : 'choose') : null,
+        listen: !i.hasText && i.askMulti && (i.askTicked ?? 0) > 0 ? v('confirm') : i.hasAnswer ? v('listen') : null,
         cancel: i.hasText ? v('delete') : null
       }
     case 'error':
@@ -151,7 +155,7 @@ export function hintFor(i: GuideInput, lang: Lang): string {
       return t(lang, i.hasText ? 'hint.speakingText' : 'hint.speaking')
     case 'asking':
       if (i.hasText) return t(lang, 'hint.askingText')
-      return t(lang, i.canAccept ? 'hint.askingAccept' : 'hint.asking')
+      return t(lang, i.canAccept ? (i.askMulti ? 'hint.askingMulti' : 'hint.askingAccept') : 'hint.asking')
     case 'error':
       return t(lang, 'hint.error')
     default:

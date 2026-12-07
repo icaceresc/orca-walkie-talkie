@@ -28,17 +28,38 @@ export type AskView = {
   item: number
   eventId: string
   context: string
-  decisions: { question: string; options: { label: string; recommended: boolean }[] }[]
-  /** Every decision has a recommended option, so one press of Cross accepts them all. */
+  decisions: {
+    question: string
+    options: { label: string; recommended: boolean }[]
+    /** Orca lets the owner tick several options of this one. */
+    multi: boolean
+    /** What was picked for it so far (option labels, or the person's own words); null while open. */
+    picked: string[] | null
+    /** The options ticked so far (indexes), for a multi one. */
+    ticked: number[]
+  }[]
+  /** The decision the screen and the D-pad are on (0-based). */
+  current: number
+  /** The highlighted option of that decision (0-based); -1: none (no option is marked, nothing moved to one yet). */
+  cursor: number
+  /** Cross can confirm: the chat to answer in is known and the current decision has options. */
   canAccept: boolean
 }
 /** The last answer of a bot, as it arrived (Markdown). */
 export type AnswerView = { text: string; subject: string; at: number }
 /** Talk: the UI shows itself and focuses its message box (dictation is the person's Win+H). */
 export type FocusRequest = { at: number }
-export type SendOutcome = 'sent' | 'already' | 'empty' | 'no-bot' | 'busy' | 'wait' | 'failed'
-/** Result of answering a bot's question: accepted/chosen, or why not. */
-export type AnswerOutcome = 'answered' | 'none' | 'no-recommended' | 'changed' | 'busy' | 'failed'
+/** `answered`/`picked`: the words answered the open question (all of it / one decision of it). */
+export type SendOutcome = 'sent' | 'already' | 'empty' | 'no-bot' | 'busy' | 'wait' | 'failed' | 'answered' | 'picked'
+/**
+ * Result of a step on a bot's question: `answered` (all of it was sent), `picked` (one decision is
+ * set, others are open), `ticked` (an option of a multiple one was ticked or unticked), or why not.
+ */
+export type AnswerOutcome = 'answered' | 'picked' | 'ticked' | 'none' | 'no-recommended' | 'changed' | 'busy' | 'failed'
+/** The D-pad on a question: left/right change the decision, up/down the option. */
+export type AskDirection = 'left' | 'right' | 'up' | 'down'
+/** Where the person is in an open question. */
+type AskNav = { eventId: string; current: number; cursor: number[]; picks: (string[] | null)[]; ticked: number[][] }
 
 export type WalkieState = {
   bots: BotView[]
@@ -91,6 +112,8 @@ export type Settings = {
   language: LanguageSetting
   /** What the open/close key does with another app in front: show the overlay over it, or bring Orca forward. */
   overlay: 'auto' | 'off'
+  /** While the overlay is open: hide the controller from the game (HidHide), or leave it. */
+  overlayPadLock: 'auto' | 'off'
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -105,7 +128,8 @@ export const DEFAULT_SETTINGS: Settings = {
   dictation: 'local',
   dictationLanguage: 'auto',
   language: 'auto',
-  overlay: 'auto'
+  overlay: 'auto',
+  overlayPadLock: 'auto'
 }
 
 /** Reads settings from any JSON-ish record, keeping defaults for missing or wrong values. */
@@ -116,6 +140,7 @@ export function readSettings(all: Record<string, unknown>): Settings {
   if (all.dictation === 'local' || all.dictation === 'windows') s.dictation = all.dictation
   if (all.dictationLanguage === 'auto' || all.dictationLanguage === 'es' || all.dictationLanguage === 'en') s.dictationLanguage = all.dictationLanguage
   if (all.overlay === 'auto' || all.overlay === 'off') s.overlay = all.overlay
+  if (all.overlayPadLock === 'auto' || all.overlayPadLock === 'off') s.overlayPadLock = all.overlayPadLock
   if (all.language === 'auto' || all.language === 'es' || all.language === 'en') s.language = all.language
   if (typeof all.rate === 'number' && Number.isFinite(all.rate)) s.rate = all.rate
   if (typeof all.volume === 'number' && Number.isFinite(all.volume)) s.volume = all.volume
@@ -177,7 +202,7 @@ const realTimer = (fn: () => void, ms: number): Timer => {
 function askLine(bot: string, ask: Ask, lang: Lang): string {
   const parts = ask.decisions.map((d) => {
     const options = d.options.map((o) => (o.recommended ? `${o.label}, ${t(lang, 'say.recommended')}` : o.label))
-    return options.length ? `${d.question} ${t(lang, 'say.options')}: ${options.join('; ')}.` : d.question
+    return options.length ? `${d.question} ${t(lang, d.multi ? 'say.optionsMulti' : 'say.options')}: ${options.join('; ')}.` : d.question
   })
   const body = parts.length ? parts.join(' ') : ask.context
   const accept = ask.decisions.length && ask.decisions.every((d) => d.options.some((o) => o.recommended))
@@ -213,6 +238,8 @@ export class WalkieCore {
   private voices: Record<string, string> = {}
   /** The open question of each bot to its owner, as last read from Orca (null: none). */
   private asks: Record<string, Ask | null> = {}
+  /** Where the person is in each bot's open question (decision, option, picks); reset by a new one. */
+  private nav: Record<string, AskNav> = {}
   /** Questions already answered from here: never offered again, though Orca may still list them. */
   private answered = new Set<string>()
   /** Per bot: the newest question read started, and the newest one whose result was kept. */
@@ -524,6 +551,9 @@ export class WalkieCore {
     if (rev !== undefined && rev <= this.sentRev) return { outcome: 'already', state: this.changed() }
     if (!bot) return { outcome: 'no-bot', state: this.fail(null, t(this.ui, 'err.pickFirst')) }
     if (!message) return { outcome: 'empty', state: this.changed() }
+    // A question is open (with its chat known): the words answer it, with its context.
+    const open = this.asks[bot]
+    if (open?.chatId && open.decisions.length > 0 && this.navOf(bot)) return this.answerWithWords(bot, open, message, rev)
     const claimed = this.sentRev
     if (rev !== undefined) this.sentRev = rev
     this.sendingBot = bot
@@ -752,14 +782,44 @@ export class WalkieCore {
 
   private askView(bot: string): AskView | null {
     const ask = this.asks[bot]
-    if (!ask) return null
+    const nav = this.navOf(bot)
+    if (!ask || !nav) return null
+    const current = ask.decisions[nav.current]
     return {
       item: ask.item,
       eventId: ask.eventId,
       context: ask.context,
-      decisions: ask.decisions.map((d) => ({ question: d.question, options: d.options.map((o) => ({ ...o })) })),
-      canAccept: ask.chatId !== null && ask.decisions.length > 0 && ask.decisions.every((d) => d.options.some((o) => o.recommended))
+      decisions: ask.decisions.map((d, i) => ({
+        question: d.question,
+        options: d.options.map((o) => ({ ...o })),
+        multi: d.multi === true,
+        picked: nav.picks[i] ? [...nav.picks[i]!] : null,
+        ticked: [...nav.ticked[i]]
+      })),
+      current: nav.current,
+      cursor: nav.cursor[nav.current] ?? -1,
+      canAccept: ask.chatId !== null && !!current && current.options.length > 0 && (nav.cursor[nav.current] ?? -1) >= 0
     }
+  }
+
+  /** Where the person is in `bot`'s open question; a different question starts from its marked options. */
+  private navOf(bot: string): AskNav | null {
+    const ask = this.asks[bot]
+    if (!ask) {
+      delete this.nav[bot]
+      return null
+    }
+    let nav = this.nav[bot]
+    if (!nav || nav.eventId !== ask.eventId) {
+      nav = this.nav[bot] = {
+        eventId: ask.eventId,
+        current: 0,
+        cursor: ask.decisions.map((d) => d.options.findIndex((o) => o.recommended)),
+        picks: ask.decisions.map(() => null),
+        ticked: ask.decisions.map(() => [])
+      }
+    }
+    return nav
   }
 
   private markAnswered(eventId: string): void {
@@ -806,84 +866,242 @@ export class WalkieCore {
     }
   }
 
-  /** Answers the selected bot's question with its recommended options (Cross). */
-  acceptAsk(eventId?: string): Promise<{ outcome: AnswerOutcome; state: WalkieState }> {
-    return this.answerAsk(null, eventId)
+  /** Says `text` at once (a move on a question), in the question's language, when reading aloud is on. */
+  private sayNow(bot: string, text: string, lang: Lang): void {
+    if (!this.settings.autoRead || !text.trim()) return
+    this.stop()
+    void this.say(text, lang, null, bot)
+  }
+
+  /** Reads the decision `nav.current`: its place ("2 of 3") and question; with its options when asked. */
+  private sayDecision(bot: string, ask: Ask, nav: AskNav, withOptions: boolean): void {
+    const d = ask.decisions[nav.current]
+    const lang = detectLang(d.question, this.ui)
+    const place = ask.decisions.length > 1 ? `${t(lang, 'say.questionOf', { n: String(nav.current + 1), total: String(ask.decisions.length) })} ` : ''
+    const options = withOptions && d.options.length ? ` ${t(lang, d.multi ? 'say.optionsMulti' : 'say.options')}: ${d.options.map((o) => o.label).join('; ')}.` : ''
+    this.sayNow(bot, speakable(`${place}${d.question}${options}`, lang), lang)
+  }
+
+  /** The D-pad: left/right change the decision, up/down the option. Moves nothing it cannot. */
+  askMove(direction: AskDirection): { moved: boolean; state: WalkieState } {
+    const bot = this.selected
+    const ask = bot ? this.asks[bot] : null
+    const nav = bot ? this.navOf(bot) : null
+    if (!bot || !ask || !nav || this.answering || this.sendingBot) return { moved: false, state: this.changed() }
+    if (direction === 'left' || direction === 'right') {
+      const n = ask.decisions.length
+      if (n < 2) return { moved: false, state: this.changed() }
+      nav.current = (nav.current + (direction === 'right' ? 1 : -1) + n) % n
+      this.sayDecision(bot, ask, nav, true)
+      return { moved: true, state: this.changed() }
+    }
+    const d = ask.decisions[nav.current]
+    if (d.options.length < 2) return { moved: false, state: this.changed() }
+    const from = nav.cursor[nav.current] ?? -1
+    const at = from < 0 ? (direction === 'down' ? 0 : d.options.length - 1) : (from + (direction === 'down' ? 1 : -1) + d.options.length) % d.options.length
+    nav.cursor[nav.current] = at
+    const o = d.options[at]
+    const lang = detectLang(d.question, this.ui)
+    const marks = [o.recommended ? t(lang, 'say.marked') : '', d.multi && nav.ticked[nav.current].includes(at) ? t(lang, 'say.ticked') : ''].filter(Boolean)
+    this.sayNow(bot, speakable(marks.length ? `${o.label}, ${marks.join(', ')}` : o.label, lang), lang)
+    return { moved: true, state: this.changed() }
+  }
+
+  /** Jumps to decision `index` (a tap on its tab). */
+  askGoto(index: number): { moved: boolean; state: WalkieState } {
+    const bot = this.selected
+    const ask = bot ? this.asks[bot] : null
+    const nav = bot ? this.navOf(bot) : null
+    if (!bot || !ask || !nav || !Number.isInteger(index) || index < 0 || index >= ask.decisions.length || index === nav.current) return { moved: false, state: this.changed() }
+    nav.current = index
+    this.sayDecision(bot, ask, nav, false)
+    return { moved: true, state: this.changed() }
   }
 
   /**
-   * Answers the selected bot's question choosing `label` in decision `index` (a tap on a button).
-   * `eventId` is the question the person was looking at; a different one is never answered.
+   * Cross: confirms the highlighted option of the decision on screen. In a multiple one it ticks
+   * or unticks it (the tick button then confirms the set). Once every decision is picked, the
+   * answer goes to the chat the question was asked in.
    */
-  chooseOption(index: number, label: string, eventId?: string): Promise<{ outcome: AnswerOutcome; state: WalkieState }> {
-    return this.answerAsk({ index, label, eventId })
+  acceptAsk(eventId?: string): Promise<{ outcome: AnswerOutcome; state: WalkieState }> {
+    return this.askStep({ kind: 'cursor' }, eventId)
   }
 
-  private async answerAsk(choice: { index: number; label: string; eventId?: string } | null, shownEventId?: string): Promise<{ outcome: AnswerOutcome; state: WalkieState }> {
+  /** A tap on option `label` of decision `index`: picks it (a multiple decision ticks or unticks it). */
+  chooseOption(index: number, label: string, eventId?: string): Promise<{ outcome: AnswerOutcome; state: WalkieState }> {
+    return this.askStep({ kind: 'option', index, label }, eventId)
+  }
+
+  /** Confirms the ticked options of the multiple decision on screen. */
+  submitTicked(eventId?: string): Promise<{ outcome: AnswerOutcome; state: WalkieState }> {
+    return this.askStep({ kind: 'ticked' }, eventId)
+  }
+
+  /** The decision on screen is a multiple one with something ticked (the tick button can confirm). */
+  get canSubmitTicked(): boolean {
+    const bot = this.selected
+    const ask = bot ? this.asks[bot] : null
+    const nav = bot ? this.navOf(bot) : null
+    return !!ask && !!nav && ask.decisions[nav.current]?.multi === true && nav.ticked[nav.current].length > 0
+  }
+
+  private async askStep(
+    step: { kind: 'cursor' } | { kind: 'ticked' } | { kind: 'option'; index: number; label: string },
+    shownEventId?: string
+  ): Promise<{ outcome: AnswerOutcome; state: WalkieState }> {
     const bot = this.selected
     if (!bot) return { outcome: 'none', state: this.changed() }
     if (this.answering || this.sendingBot) return { outcome: 'busy', state: this.changed() }
+    const ask = this.asks[bot]
+    const nav = this.navOf(bot)
+    if (!ask || !nav) return { outcome: 'none', state: this.changed() }
     // The question the person has in front of them: that one, and only that one, gets answered.
-    const shown = choice?.eventId ?? shownEventId ?? this.asks[bot]?.eventId ?? null
+    if (shownEventId !== undefined && shownEventId !== ask.eventId) {
+      this.showNotice(t(this.ui, 'notice.questionChanged'))
+      return { outcome: 'changed', state: this.changed() }
+    }
+    if (step.kind !== 'option' && this.draft.trim()) return { outcome: 'changed', state: this.changed() }
+    if (!ask.chatId) {
+      this.showNotice(t(this.ui, 'notice.unknownChat'))
+      return { outcome: 'failed', state: this.changed() }
+    }
     this.answering = true
     try {
-      let ask: Ask | null
-      try {
-        ask = await this.refreshAsk(bot, true)
-      } catch (error) {
-        return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.checkFailed', { bot, error: (error as Error).message })) }
+      // Every decision already picked (a send failed before): this press sends it again.
+      if (step.kind !== 'option' && nav.picks.every((p) => p !== null)) return await this.finishAsk(bot, ask, nav)
+      if (step.kind === 'option') {
+        const index = step.index
+        const d = ask.decisions[index]
+        const at = d ? d.options.findIndex((o) => o.label === step.label) : -1
+        if (!d || at < 0) return { outcome: 'none', state: this.changed() }
+        nav.current = index
+        nav.cursor[index] = at
+        if (d.multi) return this.tick(nav, index, at)
+        nav.picks[index] = [d.options[at].label]
+        return await this.advanceAsk(bot, ask, nav)
       }
-      if (this.selected !== bot) return { outcome: 'none', state: this.changed() }
-      if (!ask) return { outcome: 'none', state: this.changed() }
-      if (ask.eventId !== shown) {
-        // New or replaced while the person was not looking: show it, do not answer it blind.
-        this.showNotice(t(this.ui, 'notice.questionChanged'))
-        return { outcome: 'changed', state: this.changed() }
-      }
-      if (!choice && this.draft.trim()) return { outcome: 'changed', state: this.changed() }
-      // The notices are in the interface language; what goes to the bot follows the question's own.
-      const es = detectLang(ask.decisions.map((d) => d.question).join(' ') || ask.context, this.ui) === 'es'
-      if (!ask.chatId) {
-        this.showNotice(t(this.ui, 'notice.unknownChat'))
-        return { outcome: 'failed', state: this.changed() }
-      }
-      const picks: string[] = []
-      for (const [i, d] of ask.decisions.entries()) {
-        const pick = choice && i === choice.index ? d.options.find((o) => o.label === choice.label) : d.options.find((o) => o.recommended)
-        if (!pick) {
-          this.showNotice(t(this.ui, 'notice.noMarked'))
-          return { outcome: 'no-recommended', state: this.changed() }
-        }
-        picks.push(pick.label)
-      }
-      if (!picks.length) {
+      const index = nav.current
+      const d = ask.decisions[index]
+      if (!d.options.length) {
         this.showNotice(t(this.ui, 'notice.wantsWords'))
         return { outcome: 'no-recommended', state: this.changed() }
       }
-      const lang: Lang = es ? 'es' : 'en'
-      const lines = ask.decisions.map((d, i) => (es ? `Sobre «${d.question}»: ${picks[i]}.` : `On "${d.question}": ${picks[i]}.`))
-      const message = lines.join('\n')
-      this.sendingBot = bot
-      delete this.errors[bot]
-      this.changed()
-      try {
-        await this.mailbox.ask({
-          bot,
-          subject: es ? `Re: ${ask.title || 'tu pregunta'}` : `Re: ${ask.title || 'your question'}`,
-          body: this.settings.spokenHint ? `${HINT[lang]}\n\n${message}` : message,
-          // The answer goes where the question was asked.
-          chatMode: 'dedicated',
-          chatId: ask.chatId
-        })
-      } catch (error) {
-        this.sendingBot = null
-        return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.answerFailed', { bot, error: (error as Error).message })) }
+      if (step.kind === 'ticked') {
+        const ticked = nav.ticked[index]
+        if (!d.multi || !ticked.length) {
+          this.showNotice(t(this.ui, 'notice.tickFirst'))
+          return { outcome: 'no-recommended', state: this.changed() }
+        }
+        nav.picks[index] = [...ticked].sort((x, y) => x - y).map((i) => d.options[i].label)
+        return await this.advanceAsk(bot, ask, nav)
       }
+      const at = nav.cursor[index] ?? -1
+      if (at < 0) {
+        // Nothing is marked and nothing was moved to: never pick blind.
+        this.showNotice(t(this.ui, 'notice.noMarked'))
+        return { outcome: 'no-recommended', state: this.changed() }
+      }
+      if (d.multi) return this.tick(nav, index, at)
+      nav.picks[index] = [d.options[at].label]
+      return await this.advanceAsk(bot, ask, nav)
+    } finally {
+      this.answering = false
+    }
+  }
+
+  private tick(nav: AskNav, index: number, at: number): { outcome: AnswerOutcome; state: WalkieState } {
+    const ticked = nav.ticked[index]
+    const where = ticked.indexOf(at)
+    if (where >= 0) ticked.splice(where, 1)
+    else ticked.push(at)
+    nav.picks[index] = null
+    return { outcome: 'ticked', state: this.changed() }
+  }
+
+  /** The decision just set: on to the next one still open, or send the whole answer. */
+  private async advanceAsk(bot: string, ask: Ask, nav: AskNav): Promise<{ outcome: AnswerOutcome; state: WalkieState }> {
+    const n = ask.decisions.length
+    for (let k = 1; k <= n; k++) {
+      const next = (nav.current + k) % n
+      if (nav.picks[next] === null) {
+        nav.current = next
+        this.sayDecision(bot, ask, nav, true)
+        return { outcome: 'picked', state: this.changed() }
+      }
+    }
+    return this.finishAsk(bot, ask, nav)
+  }
+
+  /** Sends what every decision picked to the chat the question was asked in. */
+  private async finishAsk(bot: string, ask: Ask, nav: AskNav): Promise<{ outcome: AnswerOutcome; state: WalkieState }> {
+    // The card may have changed meanwhile: look again before answering it.
+    let fresh: Ask | null
+    try {
+      fresh = await this.refreshAsk(bot, true)
+    } catch (error) {
+      return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.checkFailed', { bot, error: (error as Error).message })) }
+    }
+    if (this.selected !== bot || !fresh) return { outcome: 'none', state: this.changed() }
+    if (fresh.eventId !== ask.eventId) {
+      this.showNotice(t(this.ui, 'notice.questionChanged'))
+      return { outcome: 'changed', state: this.changed() }
+    }
+    // Words typed while the question was being checked win: they are the answer, not this pick.
+    if (this.draft.trim()) return { outcome: 'changed', state: this.changed() }
+    const chatId = ask.chatId
+    if (!chatId) {
+      this.showNotice(t(this.ui, 'notice.unknownChat'))
+      return { outcome: 'failed', state: this.changed() }
+    }
+    // The notices are in the interface language; what goes to the bot follows the question's own.
+    const es = detectLang(ask.decisions.map((d) => d.question).join(' ') || ask.context, this.ui) === 'es'
+    const lang: Lang = es ? 'es' : 'en'
+    const lines = ask.decisions.map((d, i) => {
+      const said = (nav.picks[i] ?? []).join(', ').replace(/[.!?\s]+$/, '')
+      return es ? `Sobre «${d.question}»: ${said}.` : `On "${d.question}": ${said}.`
+    })
+    const message = lines.join('\n')
+    this.sendingBot = bot
+    delete this.errors[bot]
+    this.changed()
+    try {
+      await this.mailbox.ask({
+        bot,
+        subject: es ? `Re: ${ask.title || 'tu pregunta'}` : `Re: ${ask.title || 'your question'}`,
+        body: this.settings.spokenHint ? `${HINT[lang]}\n\n${message}` : message,
+        // The answer goes where the question was asked.
+        chatMode: 'dedicated',
+        chatId
+      })
+    } catch (error) {
       this.sendingBot = null
-      this.markAnswered(ask.eventId)
-      this.asks[bot] = null
-      this.log(`answered ${bot}'s question (item ${ask.item}): ${picks.join(' | ')}`)
-      return { outcome: 'answered', state: this.changed() }
+      return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.answerFailed', { bot, error: (error as Error).message })) }
+    }
+    this.sendingBot = null
+    this.markAnswered(ask.eventId)
+    this.asks[bot] = null
+    delete this.nav[bot]
+    this.log(`answered ${bot}'s question (item ${ask.item}): ${nav.picks.map((p) => (p ?? []).join('+')).join(' | ')}`)
+    return { outcome: 'answered', state: this.changed() }
+  }
+
+  /**
+   * The person's words (typed, or said with Square) answer the decision on screen of the open
+   * question, instead of going to the bot as a message of their own. The words are consumed: the
+   * draft is cleared and a failed send of the whole answer keeps them in place.
+   */
+  private async answerWithWords(bot: string, ask: Ask, message: string, rev: number | undefined): Promise<{ outcome: SendOutcome; state: WalkieState }> {
+    const nav = this.navOf(bot)!
+    if (rev !== undefined) this.sentRev = rev
+    this.answering = true
+    try {
+      nav.picks[nav.current] = [message]
+      if (rev !== undefined && this.draftRev === rev) {
+        this.draft = ''
+        this.save('draft', '')
+      }
+      const { outcome, state } = await this.advanceAsk(bot, ask, nav)
+      return { outcome: outcome === 'answered' ? 'answered' : outcome === 'failed' ? 'failed' : 'picked', state }
     } finally {
       this.answering = false
     }

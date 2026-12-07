@@ -2,6 +2,8 @@
   <img src="docs/flags/gb.svg" height="14" alt="Bandera del Reino Unido"> <a href="README.md">English</a> &nbsp;·&nbsp; <img src="docs/flags/py.svg" height="14" alt="Bandera de Paraguay"> <b>Español</b>
 </p>
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="panel/logo.svg"><img src="docs/logo-claro.svg" width="96" height="96" alt="Logo de Walkie Talkie for Orca"></picture></p>
+
 <h1 align="center">Walkie Talkie for Orca</h1>
 
 <p align="center"><b>Hablale a tus Bots de Orca con la voz y escuchá sus respuestas.</b><br>
@@ -28,10 +30,15 @@ texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese
 4. **El Círculo** siempre nombra lo que hace en ese momento: *Descartar* al grabar, *Borrar* con un
    mensaje sin enviar, *Callar* mientras se lee una respuesta. Sin nada que hacer, está apagado.
 5. **Escuchar**: la respuesta se lee sola al llegar (lectura automática), o de nuevo cuando quieras.
-6. **Respondé la pregunta de un bot con la Cruz.** Cuando un bot te pregunta algo en Orca, el panel
-   muestra las opciones y lee la pregunta en voz alta (con la lectura automática activa); con la
-   caja vacía, la Cruz acepta la opción que el bot marcó como recomendada. Si no hay ninguna
-   marcada, la Cruz no hace nada más que avisarlo.
+6. **Respondé la pregunta de un bot con la cruceta y la Cruz.** Cuando un bot te pregunta algo en
+   Orca, el panel muestra las opciones y lee la pregunta en voz alta (con la lectura automática
+   activa). La opción recomendada empieza marcada. **Arriba / abajo** mueven entre las opciones,
+   **izquierda / derecha** cambian a otra pregunta de la misma tarjeta (con su contador, "1 de 2")
+   y la **Cruz** elige la opción resaltada; tras la última pregunta, la respuesta va al chat del
+   bot. Si el bot permite varias opciones, la Cruz marca y desmarca y el **Triángulo** confirma las
+   marcadas. Si ninguna opción está marcada como recomendada, la Cruz te pide moverte primero: no
+   se elige nada a ciegas. El **Cuadrado** responde por voz la pregunta que se ve: lo que digas va
+   como respuesta a esa pregunta, en el chat donde se hizo.
 
 El panel muestra un paso a la vez (Escuchando, Transcribiendo, Pensando, Hablando) con un color por
 paso; la luz del mando sigue la misma familia de colores (mirá DualSense más abajo). Las respuestas se leen en español o en inglés, según
@@ -42,16 +49,30 @@ el idioma en que estén escritas.
 | Botón | Mientras grabás | El resto del tiempo |
 | --- | --- | --- |
 | □ Cuadrado | enviar | empezar a hablar |
-| ✕ Cruz | enviar | enviar lo que hay en la caja, o aceptar la opción recomendada de un bot |
-| △ Triángulo | frenar y dejar el texto | volver a escuchar la respuesta / dejar de leer |
+| ✕ Cruz | enviar | enviar lo que hay en la caja, o elegir la opción resaltada de la pregunta de un bot |
+| △ Triángulo | frenar y dejar el texto | volver a escuchar la respuesta / dejar de leer; confirmar las opciones marcadas de una pregunta múltiple |
+| Cruceta ↑ ↓ | nada | mover entre las opciones de una pregunta (solo con el panel abierto) |
+| Cruceta ← → | nada | cambiar de pregunta (solo con el panel abierto) |
 | ○ Círculo | tirar el audio | borrar lo de la caja / dejar de leer |
 | L1 / R1 | bot anterior / siguiente | bot anterior / siguiente |
 | Touchpad | abrir / cerrar el panel | abrir / cerrar el panel (desde cualquier ventana) |
 
 Condiciones: todos los botones salvo el touchpad actúan solo con Orca al frente (L1 y R1 también). Apretar el touchpad mientras grabás detiene la grabación y deja lo escuchado en la caja de mensaje. El touchpad
 necesita que la tecla de abrir/cerrar (F13, o la libre que nombra el panel) esté registrada. La
-Cruz acepta la pregunta de un bot solo si la pregunta tiene una opción recomendada para cada
-decisión y la respuesta puede enviarse al chat donde se hizo.
+Cruz responde la pregunta de un bot solo si la respuesta puede enviarse al chat donde se hizo. La
+cruceta no hace nada con el panel cerrado (u oculto), así que nunca molesta en un juego; con el
+panel abierto actúa como los demás botones.
+
+### Con la capa abierta, el juego no oye el mando
+
+Con la capa abierta sobre un juego, un botón apretado en el panel llegaría también al juego. Por
+eso, solo mientras la capa está abierta, el plugin oculta al juego el mando virtual Xbox 360 de DSX
+con [HidHide](https://github.com/nefarius/HidHide), y lo vuelve a mostrar al cerrarla (también al
+próximo arranque, si Orca se cerró en el medio). Nada cambia para siempre en DSX ni en HidHide.
+Límites: necesita HidHide instalado y con el ocultamiento activado (si no, no hace nada y el juego
+conserva el mando); el juego ve el mando desconectarse y reconectarse (algunos muestran un aviso);
+un mando que no pase por el mando virtual de DSX no se oculta. El ajuste **Mando con la capa
+abierta** lo desactiva.
 
 ## Requisitos
 

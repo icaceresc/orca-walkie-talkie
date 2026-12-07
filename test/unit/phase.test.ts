@@ -62,11 +62,15 @@ test('speaking: Triangle stops the reading; Circle stops it too, unless there is
 })
 
 test('a question: Cross accepts the marked option only when there is one and the box is empty', () => {
-  assert.equal(guideEs({ ...base, phase: 'asking', canAccept: true }).send, 'Aceptar ★')
+  assert.equal(guideEs({ ...base, phase: 'asking', canAccept: true }).send, 'Elegir')
+  assert.equal(guideEs({ ...base, phase: 'asking', canAccept: true, askMulti: true }).send, 'Marcar')
+  assert.equal(guideEs({ ...base, phase: 'asking', canAccept: true, askMulti: true, askTicked: 2 }).listen, 'Confirmar')
+  assert.notEqual(guideEs({ ...base, phase: 'asking', canAccept: true, askMulti: true, askTicked: 0 }).listen, 'Confirmar')
   assert.equal(guideEs({ ...base, phase: 'asking', canAccept: false }).send, null)
   assert.equal(guideEs({ ...base, phase: 'asking', canAccept: true, hasText: true }).send, 'Enviar')
   assert.equal(guideEs({ ...base, phase: 'asking' }).talk, 'Responder')
-  assert.match(hintEs({ ...base, phase: 'asking', canAccept: true }), /✕ acepta ★/)
+  assert.match(hintEs({ ...base, phase: 'asking', canAccept: true }), /✕ elige/)
+  assert.match(hintEs({ ...base, phase: 'asking', canAccept: true, askMulti: true }), /✕ marca · △ confirma/)
 })
 
 test('every phase has a guide and a hint', () => {

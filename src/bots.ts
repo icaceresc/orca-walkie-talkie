@@ -40,7 +40,8 @@ export type Mail = {
 export type Chat = { id: string; title: string; lastActivityAt: number; home: boolean; closed: boolean }
 /** One choice button of a "Needs you" question; `recommended` is the one the bot marked. */
 export type AskOption = { label: string; recommended: boolean }
-export type AskDecision = { question: string; options: AskOption[] }
+/** One question of a card; `multi`: Orca lets the owner pick several of its options in one reply. */
+export type AskDecision = { question: string; options: AskOption[]; multi?: boolean }
 /** What a bot asks its owner on an item set to "Needs you" (`orca bot item set --ask --option`). */
 export type Ask = {
   bot: string
@@ -250,7 +251,7 @@ export function parseAsks(result: Record<string, Json>, bot: string): Ask[] {
         const label = str(r.label)
         return label ? [{ label, recommended: r.recommended === true }] : []
       })
-      return [{ question: text, options }]
+      return [{ question: text, options, ...(d.multi === true || d.multiSelect === true ? { multi: true } : {}) }]
     })
     return [{
       bot,

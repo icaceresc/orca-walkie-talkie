@@ -149,7 +149,7 @@ test('a tap chooses another option; an unmarked question is never answered by Cr
   await t.core.dispose()
 })
 
-test('several decisions are answered together; one without a marked option stops the whole answer', async () => {
+test('several decisions are answered one after another; one without a marked option is never picked blind', async () => {
   const t = setup({ settings: { autoRead: false, spokenHint: false } })
   const two = ask({
     decisions: [
@@ -159,11 +159,16 @@ test('several decisions are answered together; one without a marked option stops
   })
   t.f.cli.asks.Orion = [two]
   await t.core.start()
+  // Cross confirms the highlighted option of the question on screen, then moves to the next one.
+  assert.equal((await t.core.acceptAsk()).outcome, 'picked')
+  assert.equal(t.core.state().ask?.current, 1)
+  assert.equal(t.f.sent.length, 0)
   assert.equal((await t.core.acceptAsk()).outcome, 'answered')
   assert.equal(t.f.sent[0].body, 'Sobre «¿Publico?»: Sí.\nSobre «¿Cuándo?»: Mañana.')
   t.f.cli.asks.Orion = [ask({ eventId: 'ev2', decisions: [two.decisions[0], { question: '¿Dónde?', options: [{ label: 'Acá', recommended: false }] }] })]
   await t.core.refreshAsk('Orion')
-  assert.equal((await t.core.acceptAsk()).outcome, 'no-recommended')
+  assert.equal((await t.core.acceptAsk()).outcome, 'picked')
+  assert.equal((await t.core.acceptAsk()).outcome, 'no-recommended', 'nothing is marked in the second one: no blind pick')
   assert.equal(t.f.sent.length, 1)
   await t.core.dispose()
 })
@@ -449,4 +454,191 @@ test('readAvatar finds the bot by the name in its bot.json and returns its pictu
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+// ------------------------------------------------------------------ 1.2.0: D-pad, several choices, voice answers
+
+const two = () =>
+  ask({
+    decisions: [
+      { question: '¿Publico?', options: [{ label: 'Sí', recommended: true }, { label: 'No', recommended: false }] },
+      { question: '¿Dónde?', options: [{ label: 'Blog', recommended: false }, { label: 'Redes', recommended: false }, { label: 'Mail', recommended: false }], multi: true }
+    ]
+  })
+
+test('1.2.0: parseAsks keeps the multiple flag of a decision', () => {
+  const asks = parseAsks(
+    {
+      items: [{
+        number: 3, status: 'needs_you', title: 't', chat: { id: 'c' },
+        question: { eventId: 'e', gist: 'g', decisions: [{ question: '¿Cuáles?', replies: [{ label: 'A' }, { label: 'B' }], multi: true }, { question: '¿Uno?', replies: [{ label: 'C' }] }] }
+      }]
+    },
+    'Orion'
+  )
+  assert.equal(asks[0].decisions[0].multi, true)
+  assert.equal(asks[0].decisions[1].multi, undefined)
+})
+
+test('1.2.0: left and right change the question, up and down the option; the screen state says where', async () => {
+  const t = setup({ settings: { autoRead: false } })
+  t.f.cli.asks.Orion = [two()]
+  await t.core.start()
+  let ask1 = t.core.state().ask!
+  assert.deepEqual([ask1.current, ask1.cursor], [0, 0], 'it starts on the first question, on the marked option')
+  assert.equal(t.core.askMove('down').moved, true)
+  assert.equal(t.core.state().ask!.cursor, 1)
+  t.core.askMove('down')
+  assert.equal(t.core.state().ask!.cursor, 0, 'it wraps')
+  t.core.askMove('up')
+  assert.equal(t.core.state().ask!.cursor, 1)
+  t.core.askMove('right')
+  ask1 = t.core.state().ask!
+  assert.deepEqual([ask1.current, ask1.cursor], [1, -1], 'nothing is marked in the second: no highlighted option yet')
+  t.core.askMove('down')
+  assert.equal(t.core.state().ask!.cursor, 0)
+  t.core.askMove('left')
+  assert.equal(t.core.state().ask!.current, 0)
+  t.core.askMove('left')
+  assert.equal(t.core.state().ask!.current, 1, 'it wraps')
+  assert.equal(t.core.askGoto(0).moved, true)
+  assert.equal(t.core.state().ask!.current, 0)
+  assert.equal(t.core.askGoto(9).moved, false)
+  await t.core.dispose()
+})
+
+test('1.2.0: the D-pad with nothing to move on changes nothing', async () => {
+  const t = setup({ settings: { autoRead: false } })
+  assert.equal(t.core.askMove('down').moved, false)
+  t.f.cli.asks.Orion = [ask()]
+  await t.core.start()
+  assert.equal(t.core.askMove('right').moved, false, 'one question only')
+  await t.core.dispose()
+})
+
+test('1.2.0: a move on the question is read aloud: its place, then the option with its marks', async () => {
+  const t = setup({ storage: { locale: 'es-AR' } })
+  t.f.cli.asks.Orion = [two()]
+  await t.core.start()
+  await tick()
+  t.spoken.length = 0
+  t.core.askMove('right')
+  await tick()
+  assert.match(t.spoken[0].text, /^Pregunta 2 de 2\. ¿Dónde\? Opciones, podés elegir varias: Blog; Redes; Mail\.$/)
+  t.core.askMove('left')
+  t.core.askMove('down')
+  await tick()
+  assert.equal(t.spoken.at(-1)!.text, 'No.')
+  await t.core.dispose()
+})
+
+test('1.2.0: Cross confirms the highlighted option; in a multiple question it ticks, and Triangle confirms the set', async () => {
+  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  t.f.cli.asks.Orion = [two()]
+  await t.core.start()
+  t.core.askMove('down') // "No"
+  assert.equal((await t.core.acceptAsk()).outcome, 'picked')
+  assert.deepEqual([t.core.state().ask!.current, t.core.state().ask!.decisions[0].picked], [1, ['No']])
+  // A multiple question: highlight with the D-pad, Cross ticks and unticks.
+  t.core.askMove('down')
+  assert.equal((await t.core.acceptAsk()).outcome, 'ticked') // Blog
+  t.core.askMove('down')
+  t.core.askMove('down')
+  assert.equal((await t.core.acceptAsk()).outcome, 'ticked') // Mail
+  t.core.askMove('up')
+  t.core.askMove('up')
+  assert.equal((await t.core.acceptAsk()).outcome, 'ticked') // Blog off
+  assert.deepEqual(t.core.state().ask!.decisions[1].ticked, [2])
+  assert.equal(t.core.canSubmitTicked, true)
+  assert.equal(t.f.sent.length, 0, 'ticking sends nothing')
+  const done = await t.core.submitTicked()
+  assert.equal(done.outcome, 'answered')
+  assert.equal(t.f.sent.length, 1)
+  assert.equal(t.f.sent[0].body, 'Sobre «¿Publico?»: No.\nSobre «¿Dónde?»: Mail.')
+  assert.equal(t.f.sent[0].chat, 'chat-item', 'the answer goes where the question was asked')
+  assert.equal(t.core.state().ask, null)
+  await t.core.dispose()
+})
+
+test('1.2.0: several options ticked go together, in the order of the options', async () => {
+  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  t.f.cli.asks.Orion = [ask({ decisions: [{ question: '¿Cuáles?', options: [{ label: 'A', recommended: false }, { label: 'B', recommended: false }, { label: 'C', recommended: false }], multi: true }] })]
+  await t.core.start()
+  const view = () => t.core.state().ask!
+  assert.equal(view().canAccept, false, 'nothing is highlighted yet')
+  assert.equal((await t.core.chooseOption(0, 'C')).outcome, 'ticked')
+  assert.equal((await t.core.chooseOption(0, 'A')).outcome, 'ticked')
+  assert.deepEqual(view().decisions[0].ticked, [2, 0])
+  assert.equal((await t.core.submitTicked()).outcome, 'answered')
+  assert.equal(t.f.sent[0].body, 'Sobre «¿Cuáles?»: A, C.')
+  await t.core.dispose()
+})
+
+test('1.2.0: confirming a multiple question with nothing ticked asks for a tick first', async () => {
+  const t = setup({ settings: { autoRead: false }, storage: { locale: 'es-AR' } })
+  t.f.cli.asks.Orion = [ask({ decisions: [{ question: '¿Cuáles?', options: [{ label: 'A', recommended: false }, { label: 'B', recommended: false }], multi: true }] })]
+  await t.core.start()
+  assert.equal(t.core.canSubmitTicked, false)
+  assert.equal((await t.core.submitTicked()).outcome, 'no-recommended')
+  assert.match(t.core.state().notice ?? '', /Marcá al menos una opción/)
+  assert.equal(t.f.sent.length, 0)
+  await t.core.dispose()
+})
+
+test('1.2.0: a spoken answer replies to the question on screen, in the question chat, with its context', async () => {
+  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  t.f.cli.asks.Orion = [two()]
+  await t.core.start()
+  t.core.setDraft('Sí, pero esperá a mañana', 1)
+  const sent = await t.core.send()
+  assert.equal(sent.outcome, 'picked', 'the first of two questions is set; the second is still open')
+  assert.equal(t.f.sent.length, 0)
+  assert.equal(t.core.state().draft, '', 'the words were taken as the answer')
+  assert.deepEqual([t.core.state().ask!.current, t.core.state().ask!.decisions[0].picked], [1, ['Sí, pero esperá a mañana']])
+  t.core.setDraft('En el blog y por mail.', 2)
+  assert.equal((await t.core.send()).outcome, 'answered')
+  assert.equal(t.f.sent.length, 1)
+  assert.equal(t.f.sent[0].body, 'Sobre «¿Publico?»: Sí, pero esperá a mañana.\nSobre «¿Dónde?»: En el blog y por mail.')
+  assert.equal(t.f.sent[0].chat, 'chat-item')
+  assert.equal(t.core.state().ask, null)
+  await t.core.dispose()
+})
+
+test('1.2.0: a spoken answer to a one-question card is sent at once; with no question open it is a normal message', async () => {
+  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  t.f.cli.asks.Orion = [ask()]
+  await t.core.start()
+  t.core.setDraft('La azul', 1)
+  assert.equal((await t.core.send()).outcome, 'answered')
+  assert.equal(t.f.sent[0].body, 'Sobre «¿Cuál dejo?»: La azul.')
+  t.core.setDraft('Hola de nuevo', 2)
+  assert.equal((await t.core.send()).outcome, 'sent')
+  assert.equal(t.f.sent[1].body, 'Hola de nuevo')
+  await t.core.dispose()
+})
+
+test('1.2.0: a failed send of a finished answer keeps the picks: Cross sends it again', async () => {
+  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  t.f.cli.asks.Orion = [ask()]
+  await t.core.start()
+  t.f.cli.sendErrors.push(new FakeCliError('boom', 'no se pudo'))
+  t.core.setDraft('La azul', 1)
+  assert.equal((await t.core.send()).outcome, 'failed')
+  assert.deepEqual(t.core.state().ask!.decisions[0].picked, ['La azul'])
+  assert.equal((await t.core.acceptAsk()).outcome, 'answered')
+  assert.equal(t.f.sent[0].body, 'Sobre «¿Cuál dejo?»: La azul.')
+  await t.core.dispose()
+})
+
+test('1.2.0: a new card starts over: nothing carries from the old one', async () => {
+  const t = setup({ settings: { autoRead: false } })
+  t.f.cli.asks.Orion = [two()]
+  await t.core.start()
+  t.core.askMove('right')
+  await t.core.chooseOption(1, 'Redes')
+  t.f.cli.asks.Orion = [ask({ eventId: 'ev9' })]
+  await t.core.refreshAsk('Orion')
+  const view = t.core.state().ask!
+  assert.deepEqual([view.eventId, view.current, view.cursor, view.decisions[0].picked, view.decisions[0].ticked], ['ev9', 0, 0, null, []])
+  await t.core.dispose()
 })

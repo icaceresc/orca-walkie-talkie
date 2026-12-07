@@ -9,7 +9,7 @@ import type { PadPress } from '../../src/pad.ts'
 
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 
-type Extra = { items?: unknown[]; avatar?: WorkerDeps['avatar']; pad?: WorkerDeps['pad']; overlay?: WorkerDeps['overlay'] }
+type Extra = { items?: unknown[]; avatar?: WorkerDeps['avatar']; pad?: WorkerDeps['pad']; overlay?: WorkerDeps['overlay']; padLock?: WorkerDeps['padLock'] }
 function setup(hotkey?: WorkerDeps['hotkey'], stt?: WorkerDeps['stt'], more: Extra | WorkerDeps['pad'] = {}) {
   const extra: Extra = typeof more === 'function' ? { pad: more } : more
   const calls: string[][] = []
@@ -49,7 +49,8 @@ function setup(hotkey?: WorkerDeps['hotkey'], stt?: WorkerDeps['stt'], more: Ext
       stt,
       avatar: extra.avatar,
       pad: extra.pad,
-      overlay: extra.overlay
+      overlay: extra.overlay,
+      padLock: extra.padLock
     })),
     deactivate
   }
@@ -527,7 +528,7 @@ const needsYou = (over: Record<string, unknown> = {}) => ({
   ...over
 })
 
-test('Cross (send) with a bot question and an empty box accepts the marked option; with words in the box it sends them', async () => {
+test('Cross (send) with a bot question and an empty box accepts the marked option; with words in the box it answers with them', async () => {
   const t = setup(undefined, undefined, { items: [needsYou()] })
   const worker = await mountWorker(t.main, { host: t.host })
   assert.equal(((await worker.request('state.get')) as WalkieState).ask?.item, 7)
@@ -537,14 +538,15 @@ test('Cross (send) with a bot question and an empty box accepts the marked optio
   assert.equal(((await worker.request('state.get')) as WalkieState).ask, null)
   await worker.deactivate()
 
-  // Words in the box win: Cross sends them and leaves the question for later.
+  // Words in the box win over the marked option: they answer the question, in its chat, with its context.
   const u = setup(undefined, undefined, { items: [needsYou()] })
   const w2 = await mountWorker(u.main, { host: u.host })
   await w2.request('draft.set', { text: 'Mejor la verde', revision: 1 })
   await w2.command('send')
   const sent = u.calls.find((c) => c[1] === 'send')!
-  assert.equal(sent.includes('--chat'), false)
-  assert.equal(((await w2.request('state.get')) as WalkieState).ask?.item, 7)
+  assert.equal(sent[sent.indexOf('--chat') + 1], 'chat-item')
+  assert.match(sent.join(' '), /Re: Avatar nuevo/)
+  assert.equal(((await w2.request('state.get')) as WalkieState).ask, null)
   await w2.deactivate()
 })
 
@@ -601,7 +603,7 @@ test('review 3: a Cross while the recording is being transcribed does not answer
   await finishing
   assert.equal(t.sends(), 1, 'only the dictated message was sent')
   const send = t.calls.find((c) => c[1] === 'send')!
-  assert.equal(send.includes('--chat'), false, 'it went to the Home Chat, not to the question\'s chat')
+  assert.equal(send[send.indexOf('--chat') + 1], 'chat-item', 'the dictated words answered the question, in its chat')
   await worker.deactivate()
 })
 
@@ -955,6 +957,82 @@ test('1.1 overlay: F13 from the game opens it over the game (Orca stays where it
   await w2.deactivate()
 })
 
+/** A pad lock stand-in that records what the worker asks of it. */
+function fakePadLock(result: 'locked' | 'nothing' = 'locked') {
+  const log: string[] = []
+  return {
+    log,
+    make: (() => ({
+      engage: async () => (log.push('engage'), result),
+      release: async () => void log.push('release'),
+      recover: async () => void log.push('recover')
+    })) as NonNullable<WorkerDeps['padLock']>
+  }
+}
+
+test('1.2.0 pad lock: the controller is hidden from the game only while the overlay is open, and shown again whichever way it closes', async () => {
+  let press!: (p: HotkeyPress) => void
+  const ov = fakeOverlay()
+  const lock = fakePadLock()
+  const t = setup(
+    (onPress) => {
+      press = onPress
+      return { front: async () => true, dispose: () => {} }
+    },
+    undefined,
+    { overlay: ov.make, padLock: lock.make }
+  )
+  const worker = await mountWorker(t.main, { host: t.host })
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(lock.log, ['recover'], 'a start undoes what an earlier run left hidden')
+  press({ action: 'open', foreground: '4242', orcaFront: false })
+  await settle()
+  assert.deepEqual(lock.log, ['recover', 'engage'])
+  // The overlay closes by itself (its Esc, its window): the controller comes back to the game.
+  ov.setOpen(false)
+  ov.config().onClosed(null)
+  await settle()
+  assert.deepEqual(lock.log, ['recover', 'engage', 'release'])
+  await worker.deactivate()
+  assert.equal(lock.log.at(-1), 'release', 'stopping the plugin never leaves the controller hidden')
+  assert.deepEqual(worker.refusals, [])
+
+  // Overlay off the lock, or the overlay not opening: nothing is hidden.
+  const ov2 = fakeOverlay()
+  const lock2 = fakePadLock()
+  let press2!: (p: HotkeyPress) => void
+  const t2 = setup(
+    (onPress) => {
+      press2 = onPress
+      return { front: async () => true, dispose: () => {} }
+    },
+    undefined,
+    { overlay: ov2.make, padLock: lock2.make }
+  )
+  const w2 = await mountWorker(t2.main, { host: mockHost({ settings: { volume: 15, overlayPadLock: 'off' } }) })
+  press2({ action: 'open', foreground: '4242', orcaFront: false })
+  await settle()
+  assert.ok(!lock2.log.includes('engage'), 'the setting leaves the controller to the game')
+  await w2.deactivate()
+
+  const ov3 = fakeOverlay('failed')
+  const lock3 = fakePadLock()
+  let press3!: (p: HotkeyPress) => void
+  const t3 = setup(
+    (onPress) => {
+      press3 = onPress
+      return { front: async () => true, dispose: () => {} }
+    },
+    undefined,
+    { overlay: ov3.make, padLock: lock3.make }
+  )
+  const w3 = await mountWorker(t3.main, { host: t3.host })
+  press3({ action: 'open', foreground: '4242', orcaFront: false })
+  await settle()
+  assert.ok(!lock3.log.includes('engage'), 'no overlay, nothing hidden')
+  await w3.deactivate()
+})
+
 test('1.1 overlay: while it is open the keys and buttons act with the game in front, what is posted to panels reaches it, and its Esc closes it', async () => {
   let press!: (p: HotkeyPress) => void
   const ov = fakeOverlay()
@@ -1011,5 +1089,99 @@ test('1.1 overlay: if it cannot open, the key brings Orca forward as before; Tal
   ov.setOpen(true)
   await worker.command('talk')
   assert.equal(t.calls.filter((c) => c[0] === 'plugin' && c[1] === 'open').length, opened, "the overlay is the panel: Orca's is left alone")
+  await worker.deactivate()
+})
+
+// ------------------------------------------------------------------ 1.2.0: D-pad and questions
+
+const twoQuestions = () =>
+  needsYou({
+    question: {
+      eventId: 'ev2',
+      gist: 'Dos cosas.',
+      decisions: [
+        { question: '¿Publico?', replies: [{ label: 'Sí', recommended: true }, { label: 'No', recommended: false }] },
+        { question: '¿Dónde?', replies: [{ label: 'Blog' }, { label: 'Redes' }], multi: true }
+      ]
+    }
+  })
+
+test('1.2.0 D-pad: it moves on a question only while the panel is open (or the overlay), never otherwise', async () => {
+  let button!: (p: PadPress) => void
+  const feedback: string[] = []
+  const t = setup(undefined, undefined, {
+    items: [twoQuestions()],
+    pad: () => ({ available: () => true, onPress: (listener) => void (button = listener), feedback: (kind) => void feedback.push(kind), tap: () => {}, dispose: () => {} })
+  })
+  const worker = await mountWorker(t.main, { host: t.host })
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+  const ask = async () => ((await worker.request('state.get')) as WalkieState).ask!
+
+  // No panel has said it is open: the D-pad does nothing, in a game or in Orca.
+  button({ button: 'right', foreground: '4242', orcaFront: false })
+  button({ button: 'right', foreground: '99', orcaFront: true })
+  await settle()
+  assert.equal((await ask()).current, 0)
+
+  // The panel says it is shown, and Orca is in front: it moves.
+  await worker.request('ui.visible', { visible: true })
+  button({ button: 'right', foreground: '4242', orcaFront: false })
+  await settle()
+  assert.equal((await ask()).current, 0, 'the game in front: still ignored')
+  button({ button: 'right', foreground: '99', orcaFront: true })
+  await settle()
+  assert.equal((await ask()).current, 1)
+  button({ button: 'down', foreground: '99', orcaFront: true })
+  await settle()
+  assert.equal((await ask()).cursor, 0)
+  assert.ok(feedback.includes('switched'))
+
+  // The panel hides: nothing moves again.
+  await worker.request('ui.visible', { visible: false })
+  button({ button: 'left', foreground: '99', orcaFront: true })
+  await settle()
+  assert.equal((await ask()).current, 1)
+  await worker.deactivate()
+})
+
+test('1.2.0 D-pad: with no question open it does nothing, and the panel requests move, tick and confirm', async () => {
+  let button!: (p: PadPress) => void
+  const t = setup(undefined, undefined, {
+    items: [],
+    pad: () => ({ available: () => true, onPress: (listener) => void (button = listener), feedback: () => {}, tap: () => {}, dispose: () => {} })
+  })
+  const worker = await mountWorker(t.main, { host: t.host })
+  await worker.request('ui.visible', { visible: true })
+  button({ button: 'down', foreground: '99', orcaFront: true })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(((await worker.request('state.get')) as WalkieState).ask, null)
+  await worker.deactivate()
+
+  const u = setup(undefined, undefined, { items: [twoQuestions()] })
+  const w2 = await mountWorker(u.main, { host: u.host })
+  const ask = async () => ((await w2.request('state.get')) as WalkieState).ask!
+  assert.equal(((await w2.request('ask.move', { direction: 'right' })) as WalkieState).ask!.current, 1)
+  assert.equal(((await w2.request('ask.goto', { index: 0 })) as WalkieState).ask!.current, 0)
+  // First question picked with Cross, then the multiple one ticked from the panel and confirmed.
+  await w2.command('send')
+  assert.equal((await ask()).decisions[0].picked?.[0], 'Sí')
+  const ticked = (await w2.request('ask.choose', { index: 1, label: 'Redes' })) as WalkieState
+  assert.deepEqual(ticked.ask!.decisions[1].ticked, [1])
+  const done = (await w2.request('ask.submit', {})) as WalkieState
+  assert.equal(done.ask, null)
+  const send = u.calls.find((c) => c[1] === 'send')!
+  assert.equal(send[send.indexOf('--chat') + 1], 'chat-item')
+  await w2.deactivate()
+})
+
+test('1.2.0: Triangle confirms the ticked options of a multiple question instead of reading the answer again', async () => {
+  const t = setup(undefined, undefined, { items: [twoQuestions()] })
+  const worker = await mountWorker(t.main, { host: t.host })
+  await worker.request('ask.choose', { index: 0, label: 'No' }) // first question: picked, on to the multiple one
+  await worker.request('ask.choose', { index: 1, label: 'Blog' })
+  assert.equal(t.sends(), 0)
+  await worker.command('listen')
+  assert.equal(t.sends(), 1)
+  assert.equal(((await worker.request('state.get')) as WalkieState).ask, null)
   await worker.deactivate()
 })

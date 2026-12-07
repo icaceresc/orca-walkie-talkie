@@ -27,6 +27,14 @@ declare module 'orca' {
     'ask.accept': { input: { eventId?: string }; output: WalkieState }
     /** A tap on one option of one decision of the question. */
     'ask.choose': { input: { index: number; label: string; eventId?: string }; output: WalkieState }
+    /** The D-pad or the arrow keys on a question: left/right change the question, up/down the option. */
+    'ask.move': { input: { direction: 'left' | 'right' | 'up' | 'down' }; output: WalkieState }
+    /** A tap on a question's dot or arrow: shows that question. */
+    'ask.goto': { input: { index: number }; output: WalkieState }
+    /** Confirms the options ticked in a multiple question. */
+    'ask.submit': { input: { eventId?: string }; output: WalkieState }
+    /** The panel is shown or hidden: the D-pad only moves on a question while it can be seen. */
+    'ui.visible': { input: { visible: boolean }; output: { ok: true } }
     'focus.done': { input: { focused: boolean }; output: { ok: true } }
     /** Talk: show, focus the box and turn voice typing on; when it listens, turn it off and send. */
     talk: { output: { result: string; listening: boolean } }

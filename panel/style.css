@@ -1051,6 +1051,89 @@ main[data-asking='true'] .answer {
   line-height: 1;
 }
 
+/* The D-pad on a question: the place in the card, the highlighted option, ticked ones. */
+.ask-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ask-step {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--fg-soft);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ask-step:hover { background: rgba(255, 255, 255, 0.14); }
+.ask-of {
+  font-weight: 650;
+  color: var(--fg-soft);
+  font-variant-numeric: tabular-nums;
+}
+.ask-dots {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.ask-dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: transparent;
+  cursor: pointer;
+}
+.ask-dot[data-done='true'] { background: rgba(120, 220, 160, 0.75); border-color: rgba(120, 220, 160, 0.9); }
+.ask-dot[data-current='true'] { box-shadow: 0 0 0 2px rgba(132, 184, 255, 0.9); }
+.ask-multi {
+  margin: -2px 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.option.cursor {
+  outline: 2px solid #cfe2ff;
+  outline-offset: 2px;
+}
+.option.ticked {
+  background: rgba(120, 220, 160, 0.22);
+  border-color: rgba(120, 220, 160, 0.85);
+  color: #ffffff;
+}
+.option.chosen {
+  border-color: rgba(120, 220, 160, 0.85);
+}
+.option-box {
+  font-size: 15px;
+  line-height: 1;
+}
+.ask-picked {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: rgba(150, 230, 180, 0.95);
+}
+.ask-confirm {
+  margin-top: 9px;
+  padding: 7px 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(120, 220, 160, 0.85);
+  background: rgba(120, 220, 160, 0.2);
+  color: #ffffff;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ask-confirm:hover { background: rgba(120, 220, 160, 0.34); }
+
 .ask-hint {
   margin: 9px 0 0;
   padding-top: 7px;
@@ -1808,3 +1891,16 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
 
 /* The card's "✕ acepta ★" hint only holds while the box is empty (with words in it, Cross sends them). */
 .ask-hint[data-draft='true'] .ask-hint-item.accept { display: none; }
+
+/* The logo, drawn to the 32 px pixel grid (panel/logo-32.svg): a small mark in the corner, behind the controls. */
+.brand {
+  position: fixed;
+  top: 10px;
+  left: 12px;
+  width: 32px;
+  height: 32px;
+  opacity: 0.85;
+  pointer-events: none;
+  user-select: none;
+  z-index: 1;
+}

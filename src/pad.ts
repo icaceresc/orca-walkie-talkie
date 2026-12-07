@@ -22,7 +22,9 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-export type PadButton = 'square' | 'cross' | 'triangle' | 'circle' | 'l1' | 'r1' | 'touchpad'
+export type PadButton = 'square' | 'cross' | 'triangle' | 'circle' | 'l1' | 'r1' | 'touchpad' | 'up' | 'down' | 'left' | 'right'
+/** The four D-pad directions (the hat switch); a diagonal is two of them. */
+export const DPAD: readonly PadButton[] = ['up', 'right', 'down', 'left']
 export type PadFeedback = 'listening' | 'transcribing' | 'thinking' | 'ready' | 'cancelled' | 'accepted' | 'switched' | 'blocked' | 'idle'
 export type Transport = 'usb' | 'bt'
 /** A button went down; `foreground`/`orcaFront`: the window in front at that moment. */
@@ -57,7 +59,7 @@ export type PadPort = {
 // ------------------------------------------------------------------------------- input
 
 /** [byte offset from the button block, bit] of each button (hid-playstation DS_BUTTONS*). */
-const BITS: Record<PadButton, [number, number]> = {
+const BITS: Partial<Record<PadButton, [number, number]>> = {
   square: [0, 0x10],
   cross: [0, 0x20],
   circle: [0, 0x40],
@@ -66,7 +68,21 @@ const BITS: Record<PadButton, [number, number]> = {
   r1: [1, 0x02],
   touchpad: [2, 0x02]
 }
-export const PAD_BUTTONS = Object.keys(BITS) as PadButton[]
+/**
+ * The D-pad is the low nibble of the first button byte, a hat switch: 0 up, 1 up-right, 2 right,
+ * 3 down-right, 4 down, 5 down-left, 6 left, 7 up-left, 8 (or more) released.
+ */
+const HAT: Record<number, PadButton[]> = {
+  0: ['up'],
+  1: ['up', 'right'],
+  2: ['right'],
+  3: ['down', 'right'],
+  4: ['down'],
+  5: ['down', 'left'],
+  6: ['left'],
+  7: ['up', 'left']
+}
+export const PAD_BUTTONS: PadButton[] = ['square', 'cross', 'triangle', 'circle', 'l1', 'r1', 'touchpad', ...DPAD]
 
 /**
  * Where the three button bytes start: USB report 0x01 at 8; Bluetooth full report 0x31 at 9 (one
@@ -88,9 +104,10 @@ export function parseButtons(report: Uint8Array, transport: Transport): Set<PadB
   if (at < 0) return null
   const down = new Set<PadButton>()
   for (const button of PAD_BUTTONS) {
-    const [byte, bit] = BITS[button]
-    if (report[at + byte] & bit) down.add(button)
+    const bits = BITS[button]
+    if (bits && report[at + bits[0]] & bits[1]) down.add(button)
   }
+  for (const direction of HAT[report[at] & 0x0f] ?? []) down.add(direction)
   return down
 }
 
