@@ -89,6 +89,8 @@ export type Settings = {
   dictationLanguage: 'auto' | 'es' | 'en'
   /** The interface language: Orca's own (auto), or English or Spanish. */
   language: LanguageSetting
+  /** What the open/close key does with another app in front: show the overlay over it, or bring Orca forward. */
+  overlay: 'auto' | 'off'
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -102,7 +104,8 @@ export const DEFAULT_SETTINGS: Settings = {
   spokenHint: true,
   dictation: 'local',
   dictationLanguage: 'auto',
-  language: 'auto'
+  language: 'auto',
+  overlay: 'auto'
 }
 
 /** Reads settings from any JSON-ish record, keeping defaults for missing or wrong values. */
@@ -112,6 +115,7 @@ export function readSettings(all: Record<string, unknown>): Settings {
   if (all.engine === 'edge' || all.engine === 'windows') s.engine = all.engine
   if (all.dictation === 'local' || all.dictation === 'windows') s.dictation = all.dictation
   if (all.dictationLanguage === 'auto' || all.dictationLanguage === 'es' || all.dictationLanguage === 'en') s.dictationLanguage = all.dictationLanguage
+  if (all.overlay === 'auto' || all.overlay === 'off') s.overlay = all.overlay
   if (all.language === 'auto' || all.language === 'es' || all.language === 'en') s.language = all.language
   if (typeof all.rate === 'number' && Number.isFinite(all.rate)) s.rate = all.rate
   if (typeof all.volume === 'number' && Number.isFinite(all.volume)) s.volume = all.volume

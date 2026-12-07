@@ -9,7 +9,7 @@ import type { PadPress } from '../../src/pad.ts'
 
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 
-type Extra = { items?: unknown[]; avatar?: WorkerDeps['avatar']; pad?: WorkerDeps['pad'] }
+type Extra = { items?: unknown[]; avatar?: WorkerDeps['avatar']; pad?: WorkerDeps['pad']; overlay?: WorkerDeps['overlay'] }
 function setup(hotkey?: WorkerDeps['hotkey'], stt?: WorkerDeps['stt'], more: Extra | WorkerDeps['pad'] = {}) {
   const extra: Extra = typeof more === 'function' ? { pad: more } : more
   const calls: string[][] = []
@@ -48,7 +48,8 @@ function setup(hotkey?: WorkerDeps['hotkey'], stt?: WorkerDeps['stt'], more: Ext
       hotkey,
       stt,
       avatar: extra.avatar,
-      pad: extra.pad
+      pad: extra.pad,
+      overlay: extra.overlay
     })),
     deactivate
   }
@@ -880,4 +881,135 @@ test('1.0.2 language: the panel reports Orca\'s language; the status bar, the co
   assert.equal(s2.lang, 'en')
   assert.equal(await w2.command('toggleAutoRead'), 'Auto-read off')
   await w2.deactivate()
+})
+
+/** An overlay stand-in: `isOpen` follows open and close; what the worker posts to panels is kept. */
+function fakeOverlay(result: 'opened' | 'failed' = 'opened') {
+  const log: string[] = []
+  const posted: [string, unknown][] = []
+  let config!: Parameters<NonNullable<WorkerDeps['overlay']>>[0]
+  let open = false
+  const port = {
+    get isOpen() {
+      return open
+    },
+    open: async (foreground: string) => {
+      log.push(`open ${foreground}`)
+      open = result === 'opened'
+      return result
+    },
+    close: async () => {
+      log.push('close')
+      const was = open
+      open = false
+      return was
+    },
+    broadcast: (event: string, payload: unknown) => void posted.push([event, payload])
+  } as unknown as ReturnType<NonNullable<WorkerDeps['overlay']>>
+  return { make: ((c) => ((config = c), port)) as NonNullable<WorkerDeps['overlay']>, log, posted, config: () => config, setOpen: (v: boolean) => void (open = v) }
+}
+
+test('1.1 overlay: F13 from the game opens it over the game (Orca stays where it is); F13 again closes it; Orca in front keeps the panel', async () => {
+  let press!: (p: HotkeyPress) => void
+  const fronted: string[] = []
+  const ov = fakeOverlay()
+  const t = setup(
+    (onPress) => {
+      press = onPress
+      return { front: async (hwnd) => (fronted.push(hwnd), true), dispose: () => {} }
+    },
+    undefined,
+    { overlay: ov.make }
+  )
+  const worker = await mountWorker(t.main, { host: t.host })
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+  press({ action: 'open', foreground: '4242', orcaFront: false })
+  await settle()
+  assert.deepEqual(ov.log, ['open 4242'])
+  assert.deepEqual(fronted, [], 'Orca is not brought forward')
+  assert.ok(!t.calls.some((c) => c[0] === 'plugin' && c[1] === 'open'), "Orca's panel is not opened")
+  await new Promise((r) => setTimeout(r, 420))
+  press({ action: 'open', foreground: '777', orcaFront: false }) // the overlay's own window is in front
+  await settle()
+  assert.deepEqual(ov.log, ['open 4242', 'close'])
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+
+  // The setting can turn it off: the key brings Orca forward, the old way.
+  const off = fakeOverlay()
+  let press2!: (p: HotkeyPress) => void
+  const fronted2: string[] = []
+  const t2 = setup(
+    (onPress) => {
+      press2 = onPress
+      return { front: async (hwnd) => (fronted2.push(hwnd), true), dispose: () => {} }
+    },
+    undefined,
+    { overlay: off.make }
+  )
+  const w2 = await mountWorker(t2.main, { host: mockHost({ settings: { volume: 15, overlay: 'off' } }) })
+  press2({ action: 'open', foreground: '4242', orcaFront: false })
+  await settle()
+  assert.deepEqual(off.log, [])
+  assert.deepEqual(fronted2, ['0'])
+  await w2.deactivate()
+})
+
+test('1.1 overlay: while it is open the keys and buttons act with the game in front, what is posted to panels reaches it, and its Esc closes it', async () => {
+  let press!: (p: HotkeyPress) => void
+  const ov = fakeOverlay()
+  const t = setup(
+    (onPress) => {
+      press = onPress
+      return { front: async () => true, dispose: () => {} }
+    },
+    undefined,
+    { overlay: ov.make }
+  )
+  const worker = await mountWorker(t.main, { host: t.host })
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+  const state = async () => (await worker.request('state.get')) as WalkieState
+  press({ action: 'nextBot', foreground: '4242', orcaFront: false })
+  await settle()
+  assert.equal((await state()).selected, 'Orion', 'overlay closed, game in front: ignored')
+  ov.setOpen(true)
+  press({ action: 'nextBot', foreground: '4242', orcaFront: false })
+  await settle()
+  assert.equal((await state()).selected, 'Atlas', 'overlay open: acts')
+  assert.ok(ov.posted.some(([event, payload]) => event === 'state' && (payload as WalkieState).selected === 'Atlas'), 'the overlay hears the new state')
+  // The overlay's page reaches the same handlers as Orca's panel, plus its own close.
+  const handlers = ov.config().handlers
+  assert.ok(handlers.has('state.get') && handlers.has('send') && handlers.has('ui.locale') && handlers.has('overlay.close'))
+  assert.equal(((await handlers.get('state.get')!(undefined)) as WalkieState).selected, 'Atlas')
+  assert.deepEqual(await handlers.get('overlay.close')!(undefined), { ok: true })
+  assert.deepEqual(ov.log, ['close'])
+  assert.equal(await worker.command('toggleAutoRead'), 'Auto-read off')
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('1.1 overlay: if it cannot open, the key brings Orca forward as before; Talk does not open the Orca panel while it is open', async () => {
+  let press!: (p: HotkeyPress) => void
+  const fronted: string[] = []
+  const ov = fakeOverlay('failed')
+  const t = setup(
+    (onPress) => {
+      press = onPress
+      return { front: async (hwnd) => (fronted.push(hwnd), true), dispose: () => {} }
+    },
+    undefined,
+    { overlay: ov.make }
+  )
+  const worker = await mountWorker(t.main, { host: t.host })
+  const settle = () => new Promise((r) => setTimeout(r, 30))
+  press({ action: 'open', foreground: '4242', orcaFront: false })
+  await settle()
+  assert.deepEqual(ov.log, ['open 4242'])
+  assert.deepEqual(fronted, ['0'], 'fell back to Orca')
+  assert.ok(t.calls.some((c) => c[0] === 'plugin' && c[1] === 'open'))
+  const opened = t.calls.filter((c) => c[0] === 'plugin' && c[1] === 'open').length
+  ov.setOpen(true)
+  await worker.command('talk')
+  assert.equal(t.calls.filter((c) => c[0] === 'plugin' && c[1] === 'open').length, opened, "the overlay is the panel: Orca's is left alone")
+  await worker.deactivate()
 })

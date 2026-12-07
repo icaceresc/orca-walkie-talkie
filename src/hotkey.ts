@@ -36,7 +36,9 @@ export type GlobalHotkeyOptions = {
   frontMs?: number
 }
 
-type Message = { id?: string; event?: string; registered?: boolean; keys?: Record<string, string>; missing?: string[]; action?: string; message?: string; foreground?: string; orcaFront?: boolean; focused?: boolean }
+type Message = { id?: string; event?: string; registered?: boolean; keys?: Record<string, string>; missing?: string[]; action?: string; message?: string; foreground?: string; orcaFront?: boolean; focused?: boolean; bounds?: { x: number; y: number; w: number; h: number } }
+
+export type ScreenBounds = { x: number; y: number; w: number; h: number }
 
 /**
  * Keeps the helper running while the worker lives: started by `start`, restarted (a few times)
@@ -54,7 +56,7 @@ export class GlobalHotkey {
   private restartTimer: ReturnType<typeof setTimeout> | null = null
   /** The key each action got from the helper (e.g. open: 'F13'); empty until it is ready. */
   private keys: Partial<Record<HotkeyAction, string>> = {}
-  private readonly waiters = new Map<string, { resolve: (focused: boolean) => void; timer: ReturnType<typeof setTimeout> }>()
+  private readonly waiters = new Map<string, { resolve: (message: Message | null) => void; timer: ReturnType<typeof setTimeout> }>()
 
   constructor(options: GlobalHotkeyOptions) {
     this.options = options
@@ -86,25 +88,40 @@ export class GlobalHotkey {
   /** Brings a window forward (`'0'` = Orca's); false when it could not, or no helper runs. */
   front(hwnd: string): Promise<boolean> {
     if (!/^\d+$/.test(hwnd)) return Promise.resolve(false)
-    return this.command('front', ` ${hwnd}`)
+    return this.command('front', ` ${hwnd}`).then((m) => m?.focused === true)
   }
 
   /** Presses Win+H (voice typing on/off) if Orca is in front; false when it did not. */
   dictate(): Promise<boolean> {
-    return this.command('dictate', '')
+    return this.command('dictate', '').then((m) => m?.focused === true)
   }
 
-  private command(name: 'front' | 'dictate', arg: string): Promise<boolean> {
+  /**
+   * Saves a half-size picture of the monitor `hwnd` is on (`'0'`: the one in front) to `file`, and
+   * says where that monitor is; null when it could not.
+   */
+  capture(hwnd: string, file: string): Promise<ScreenBounds | null> {
+    if (!/^\d+$/.test(hwnd) || file.includes('\n') || file.includes('\r')) return Promise.resolve(null)
+    return this.command('capture', ` ${hwnd} ${file}`, 8_000).then((m) => m?.bounds ?? null)
+  }
+
+  /** Puts the visible window whose title contains `marker` on top of everything and in front. */
+  place(marker: string): Promise<boolean> {
+    if (!/^[\w-]+$/.test(marker)) return Promise.resolve(false)
+    return this.command('place', ` ${marker}`, 5_000).then((m) => m?.focused === true)
+  }
+
+  private command(name: 'front' | 'dictate' | 'capture' | 'place', arg: string, deadlineMs?: number): Promise<Message | null> {
     const child = this.child
-    if (!child) return Promise.resolve(false)
+    if (!child) return Promise.resolve(null)
     const id = String(this.nextId++)
-    return new Promise<boolean>((resolve) => {
+    return new Promise<Message | null>((resolve) => {
       const timer = setTimeout(() => {
         this.waiters.delete(id)
-        resolve(false)
+        resolve(null)
         // A stalled helper could still act later: replace it.
         if (this.child === child) this.stopChild(child, `missed the ${name} deadline`, true)
-      }, this.options.frontMs ?? 3_000)
+      }, deadlineMs ?? this.options.frontMs ?? 3_000)
       timer.unref?.()
       this.waiters.set(id, { resolve, timer })
       try {
@@ -171,7 +188,7 @@ export class GlobalHotkey {
         this.waiters.delete(String(message.id))
         clearTimeout(waiter.timer)
         if (message.event === 'error') this.log(`hotkey helper: ${message.message ?? 'error'}`)
-        waiter.resolve(message.event === 'done' && message.focused === true)
+        waiter.resolve(message.event === 'done' ? message : null)
       }
     }
   }
@@ -181,7 +198,7 @@ export class GlobalHotkey {
     this.child = null
     for (const [id, waiter] of this.waiters) {
       clearTimeout(waiter.timer)
-      waiter.resolve(false)
+      waiter.resolve(null)
       this.waiters.delete(id)
     }
     this.log(`hotkey helper ${why}`)

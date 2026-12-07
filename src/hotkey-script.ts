@@ -9,6 +9,10 @@
 // Commands, one per line on stdin:
 //   front <id> <hwnd>    brings that window to the front (0 = Orca's window)
 //   dictate <id>         presses Win+H if Orca is in front ({"event":"done","focused":true|false})
+//   capture <id> <hwnd> <png>  saves a picture of the monitor that window is on (0 = the one in front) as a PNG
+//                        at half size; answers {"event":"done","bounds":{"x":..,"y":..,"w":..,"h":..}}
+//   place <id> <marker>  puts the visible window whose title contains <marker> on top of everything and
+//                        in front, and answers {"event":"done","focused":true|false}
 // Answers, one JSON object per line on stdout:
 //   {"event":"ready","registered":true|false,"keys":{"open":"F13",..},"missing":[..],"message":..}
 //   {"event":"hotkey","action":"open"|"previousBot"|..,"foreground":"<hwnd>","orcaFront":true|false}
@@ -23,7 +27,10 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 Add-Type -TypeDefinition @'
 using System;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 public static class WalkieHotkey {
@@ -37,6 +44,18 @@ public static class WalkieHotkey {
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO info);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int max);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x; public int y; }
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int left; public int top; public int right; public int bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int size; public RECT monitor; public RECT work; public uint flags; }
   [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int x; public int y; }
 
   const uint MOD_NOREPEAT = 0x4000, VK_F13 = 0x7C, WM_HOTKEY = 0x312;
@@ -120,6 +139,53 @@ public static class WalkieHotkey {
     return true;
   }
 
+  /** Pixels, not scaled units: the monitor's real size is what the picture and the window need. */
+  public static void DpiAware() { try { SetProcessDPIAware(); } catch { } }
+
+  /** Saves a half-size PNG of the monitor hWnd is on (0: the window in front); returns its bounds as JSON. */
+  public static string Capture(IntPtr hWnd, string path) {
+    if (hWnd == IntPtr.Zero) hWnd = GetForegroundWindow();
+    IntPtr mon;
+    if (hWnd != IntPtr.Zero && IsWindow(hWnd)) mon = MonitorFromWindow(hWnd, 2);
+    else { POINT origin; origin.x = 0; origin.y = 0; mon = MonitorFromPoint(origin, 1); }
+    MONITORINFO info = new MONITORINFO();
+    info.size = Marshal.SizeOf(typeof(MONITORINFO));
+    if (!GetMonitorInfo(mon, ref info)) throw new Exception("the monitor could not be read");
+    int x = info.monitor.left, y = info.monitor.top, w = info.monitor.right - x, h = info.monitor.bottom - y;
+    if (w < 64 || h < 64) throw new Exception("the monitor has no size");
+    using (Bitmap full = new Bitmap(w, h, PixelFormat.Format32bppRgb)) {
+      using (Graphics g = Graphics.FromImage(full)) g.CopyFromScreen(x, y, 0, 0, new Size(w, h));
+      using (Bitmap half = new Bitmap(w / 2, h / 2, PixelFormat.Format32bppRgb)) {
+        using (Graphics g = Graphics.FromImage(half)) {
+          g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+          g.DrawImage(full, 0, 0, w / 2, h / 2);
+        }
+        half.Save(path, ImageFormat.Png);
+      }
+    }
+    return "{\"x\":" + x + ",\"y\":" + y + ",\"w\":" + w + ",\"h\":" + h + "}";
+  }
+
+  /** The first visible top-level window whose title contains the marker. */
+  public static IntPtr FindByTitle(string marker) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((hWnd, l) => {
+      if (!IsWindowVisible(hWnd)) return true;
+      StringBuilder text = new StringBuilder(256);
+      GetWindowText(hWnd, text, 256);
+      if (text.ToString().Contains(marker)) { found = hWnd; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  /** Puts a window on top of every other and in front. HWND_TOPMOST = -1; SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW. */
+  public static bool Top(IntPtr hWnd) {
+    if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+    SetWindowPos(hWnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+    return Front(hWnd);
+  }
+
   public static IntPtr OrcaWindow() {
     if (Orca == 0) return IntPtr.Zero;
     try { return Process.GetProcessById(Orca).MainWindowHandle; } catch { return IntPtr.Zero; }
@@ -141,7 +207,7 @@ public static class WalkieHotkey {
     return false;
   }
 }
-'@
+'@ -ReferencedAssemblies System.Drawing
 
 function Send-Line($obj) { [WalkieHotkey]::Write(($obj | ConvertTo-Json -Compress)) }
 
@@ -154,6 +220,8 @@ for ($i = 0; $i -lt 6 -and $p; $i++) {
   $proc = Get-Process -Id $p -ErrorAction SilentlyContinue
   if ($proc -and $proc.MainWindowHandle -ne 0) { [WalkieHotkey]::Orca = $p; break }
 }
+
+[WalkieHotkey]::DpiAware()
 
 # Without Orca's window (e.g. a headless Orca) the hotkey would only swallow the chord: do not take it.
 if ([WalkieHotkey]::Orca -eq 0) { [WalkieHotkey]::Registration = "Orca's window was not found" }
@@ -176,6 +244,15 @@ while ($true) {
         Send-Line @{ id = $f[1]; event = 'done'; focused = [WalkieHotkey]::Front($target) }
       }
       'dictate' { Send-Line @{ id = $f[1]; event = 'done'; focused = [WalkieHotkey]::Dictate() } }
+      'capture' {
+        $g = $line.Trim().Split([char[]]' ', 4)
+        $bounds = [WalkieHotkey]::Capture([IntPtr][Int64]$g[2], $g[3])
+        [WalkieHotkey]::Write('{"id":"' + $f[1] + '","event":"done","bounds":' + $bounds + '}')
+      }
+      'place' {
+        $found = [WalkieHotkey]::FindByTitle($f[2])
+        Send-Line @{ id = $f[1]; event = 'done'; focused = ($found -ne [IntPtr]::Zero -and [WalkieHotkey]::Top($found)) }
+      }
       default { Send-Line @{ id = $f[1]; event = 'error'; message = "unknown command $($f[0])" } }
     }
   } catch {

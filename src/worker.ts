@@ -2,15 +2,18 @@
  * Walkie Talkie for Orca worker: a thin adapter that wires the Orca-free core (src/core.ts) to Orca:
  * commands and shortcuts, panel requests and posts, the status bar, storage and settings.
  */
-import type { OrcaWorkerApi } from 'orca/worker'
+import type { OrcaWorkerApi, PanelsApi } from 'orca/worker'
 import './protocol.ts'
 import { OrcaCli, createRunner } from './bots.ts'
 import { readAvatar, type AvatarInfo } from './avatars.ts'
 import { WalkieCore, type CoreDeps, type WalkieState } from './core.ts'
-import { GlobalHotkey, Layer, type HotkeyAction, type HotkeyPress } from './hotkey.ts'
+import { GlobalHotkey, Layer, type HotkeyAction, type HotkeyPress, type ScreenBounds } from './hotkey.ts'
 import { DualSensePad, FeedbackTracker, gainOf, type PadButton, type PadOutputs, type PadPort } from './pad.ts'
 import { importOnce, IMPORT_FILE } from './importer.ts'
 import { PRODUCT, t, type MessageKey } from '../panel/i18n.ts'
+import { Overlay, type OverlayHelper } from './overlay.ts'
+import type { RequestHandler } from './overlay-server.ts'
+import path from 'node:path'
 import { Speaker } from './speaker.ts'
 import { LocalStt, type SttPort } from './stt.ts'
 import { EdgeEngine, Narrator, WindowsEngine } from './speech/index.ts'
@@ -35,7 +38,21 @@ export type HotkeyPort = {
   dictate?: () => Promise<boolean>
   /** The key registered for an action (the DualSense touchpad presses `open`'s); absent in older fakes. */
   key?: (action: HotkeyAction) => string | undefined
+  /** A picture of the monitor a window is on, and where it is; the overlay's backdrop. */
+  capture?: (hwnd: string, file: string) => Promise<ScreenBounds | null>
+  /** Puts the window with that title marker on top of everything and in front. */
+  place?: (marker: string) => Promise<boolean>
   dispose: () => void
+}
+
+/** The overlay as the worker uses it (src/overlay.ts); tests pass a fake. */
+export type OverlayPort = Pick<Overlay, 'isOpen' | 'open' | 'close' | 'broadcast'>
+export type OverlayConfig = {
+  helper: OverlayHelper
+  handlers: ReadonlyMap<string, RequestHandler>
+  locale: () => string
+  log: (message: string) => void
+  onClosed: (previous: string | null) => void
 }
 
 /** Pause between turning voice typing off and sending, so its last words land in the box. */
@@ -54,6 +71,8 @@ export type WorkerDeps = Pick<CoreDeps, 'voice' | 'now' | 'setTimer' | 'sleep'> 
   avatar?: (name: string) => Promise<AvatarInfo>
   /** Starts the direct DualSense reader (walkie-pad.exe); absent in tests and on other platforms. */
   pad?: () => PadPort
+  /** Makes the overlay over other apps; absent in tests and on other platforms (the open key then brings Orca forward). */
+  overlay?: (config: OverlayConfig) => OverlayPort
 }
 
 const TONE = { idle: 'neutral', sending: 'accent', waiting: 'accent', speaking: 'success', error: 'danger' } as const
@@ -63,6 +82,7 @@ let current: WalkieCore | null = null
 let currentHotkey: HotkeyPort | null = null
 let currentStt: SttPort | null = null
 let currentPad: PadPort | null = null
+let currentOverlay: OverlayPort | null = null
 
 export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message: string) => void) => WorkerDeps) {
   return async function activate(orca: OrcaWorkerApi): Promise<void> {
@@ -79,8 +99,22 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     core = c
     current = c
 
+    /** The panel's requests, also reachable by the overlay's page (it has no Orca to ask), and what is posted to panels goes to it too. */
+    const handlers = new Map<string, RequestHandler>()
+    let overlay: OverlayPort | null = null
+    const panels: PanelsApi = {
+      handle: ((name: string, run: RequestHandler) => {
+        handlers.set(name, run)
+        return (orca.panels.handle as (n: string, r: RequestHandler) => unknown)(name, run)
+      }) as PanelsApi['handle'],
+      post: ((event: string, payload?: unknown, options?: { panel?: string }) => {
+        overlay?.broadcast(event, payload)
+        ;(orca.panels.post as (e: string, p?: unknown, o?: { panel?: string }) => unknown)(event, payload, options)
+      }) as PanelsApi['post']
+    }
+
     c.onChange((state) => {
-      orca.panels.post('state', state)
+      panels.post('state', state)
       void orca.host
         .call('statusBar.update', {
           id: STATUS_ITEM,
@@ -90,7 +124,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         })
         .catch(() => {})
     })
-    c.onFocus((request) => orca.panels.post('focus', request))
+    c.onFocus((request) => panels.post('focus', request))
     orca.settings.onDidChange(() => void c.reloadSettings())
 
     /** `Walkie Talkie for Orca: <message>` in the interface language, for what a command answers. */
@@ -103,14 +137,14 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       return true
     }
 
-    orca.panels.handle('state.get', () => c.state())
-    orca.panels.handle('ui.locale', ({ locale }) => c.setLocale(String(locale ?? '')))
-    orca.panels.handle('bots.refresh', () => c.refreshBots())
-    orca.panels.handle('draft.set', ({ text, revision }) => {
+    panels.handle('state.get', () => c.state())
+    panels.handle('ui.locale', ({ locale }) => c.setLocale(String(locale ?? '')))
+    panels.handle('bots.refresh', () => c.refreshBots())
+    panels.handle('draft.set', ({ text, revision }) => {
       c.setDraft(String(text ?? ''), Number(revision))
       return { ok: true as const }
     })
-    orca.panels.handle('send', ({ text, revision }) => {
+    panels.handle('send', ({ text, revision }) => {
       // The same guard as the Cross key: while the words are being recorded or finished, the box
       // does not hold them yet, so a send now would go ahead of what was said.
       if (listening || finishing || starting || startingWin) return { outcome: 'busy' as const, state: c.state() }
@@ -132,13 +166,13 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
           resolve(focused)
         }
       })
-    orca.panels.handle('focus.done', ({ focused }) => {
+    panels.handle('focus.done', ({ focused }) => {
       c.focusDone(focused === true)
       focusWaiter?.(focused === true)
       return { ok: true as const }
     })
-    orca.panels.handle('stop', () => c.stop())
-    orca.panels.handle('avatar.get', async ({ name }): Promise<AvatarInfo> => {
+    panels.handle('stop', () => c.stop())
+    panels.handle('avatar.get', async ({ name }): Promise<AvatarInfo> => {
       // Only the bots Orca lists have a picture to give: the name is never a path.
       const who = String(name ?? '')
       if (!c.state().bots.some((b) => b.name === who)) return { color: null, image: null }
@@ -148,8 +182,8 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         return { color: null, image: null }
       }
     })
-    orca.panels.handle('voice.set', ({ bot, voice }) => c.setVoice(String(bot ?? ''), String(voice ?? '')))
-    orca.panels.handle('ask.accept', async ({ eventId }) => {
+    panels.handle('voice.set', ({ bot, voice }) => c.setVoice(String(bot ?? ''), String(voice ?? '')))
+    panels.handle('ask.accept', async ({ eventId }) => {
       // The same guard as the Cross key: not while the words are being recorded or finished.
       if (listening || finishing || starting || startingWin) return c.state()
       if (!fresh('cross')) return c.state()
@@ -157,24 +191,42 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       if (outcome === 'answered') padSay('accepted')
       return state
     })
-    orca.panels.handle('ask.choose', async ({ index, label, eventId }) => {
+    panels.handle('ask.choose', async ({ index, label, eventId }) => {
       const { outcome, state } = await c.chooseOption(Number(index) || 0, String(label ?? ''), typeof eventId === 'string' ? eventId : undefined)
       if (outcome === 'answered') padSay('accepted')
       return state
     })
-    orca.panels.handle('bot.step', ({ delta }) => {
+    panels.handle('bot.step', ({ delta }) => {
       const d = Number(delta) < 0 ? -1 : 1
       return fresh(d < 0 ? 'previousBot' : 'nextBot') ? c.step(d) : c.state()
     })
-    orca.panels.handle('bot.select', ({ name }) => c.select(String(name), true))
-    orca.panels.handle('autoRead.set', ({ value }) => c.setAutoRead(value === true))
-    orca.panels.handle('notice.dismiss', () => c.dismissNotice())
+    panels.handle('bot.select', ({ name }) => c.select(String(name), true))
+    panels.handle('autoRead.set', ({ value }) => c.setAutoRead(value === true))
+    panels.handle('notice.dismiss', () => c.dismissNotice())
+    /** Closes the overlay (its Esc and its button); what the capture was doing is kept as a text, like the open/close key. */
+    panels.handle('overlay.close', async () => {
+      await closeOverlay()
+      return { ok: true as const }
+    })
+
+    /** Ends a capture the way the open/close key does (the words stay as text), then closes the overlay. */
+    const closeOverlay = async (): Promise<void> => {
+      if (!overlay?.isOpen) return
+      const wasListening = listening && mode === 'local' ? await stopListening().catch(() => false) : false
+      if (wasListening) endIfIdle()
+      await overlay.close()
+    }
 
     let pluginKey: string | null = null
     /** Shows the panel (`orca plugin open`) and asks it to focus its message box. */
     const usesLocalStt = () => !!stt?.available() && c.currentSettings.dictation === 'local'
     /** `focus`: ask the box to take focus (only Windows voice typing needs it). */
     const showPanel = async (focus = !usesLocalStt()): Promise<boolean> => {
+      // The overlay is the panel now: nothing of Orca's to open or bring forward.
+      if (overlay?.isOpen) {
+        if (focus) c.requestFocus()
+        return true
+      }
       let opened = false
       try {
         pluginKey ??= await deps.cli.findPluginKey(PLUGIN_ID)
@@ -193,22 +245,22 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     let mode: 'local' | 'windows' = 'windows'
     let dictate: (() => Promise<boolean>) | null = null
     stt?.onLevel((rms) => {
-      if (listening && mode === 'local') orca.panels.post('level', { rms })
+      if (listening && mode === 'local') panels.post('level', { rms })
     })
     /** The local engine's phase, kept so a panel that opens (or reloads) mid-way can ask for it. */
     let enginePhase: 'idle' | 'loading' | 'transcribing' = 'idle'
     const postPhase = (phase: 'idle' | 'loading' | 'transcribing') => {
       enginePhase = phase
-      orca.panels.post('phase', { phase })
+      panels.post('phase', { phase })
     }
     stt?.onPartial((text) => {
-      if (listening && mode === 'local') orca.panels.post('partial', { text })
+      if (listening && mode === 'local') panels.post('partial', { text })
     })
     stt?.onLoading((loading) => postPhase(loading ? 'loading' : 'idle'))
     const pause = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
     const setListening = (on: boolean) => {
       listening = on
-      orca.panels.post('listening', mode === 'local' ? { on, local: true } : { on })
+      panels.post('listening', mode === 'local' ? { on, local: true } : { on })
       padSync()
     }
     /** Ends capture. Local: transcribes the recording into the draft. Windows: presses Win+H off. */
@@ -368,7 +420,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         endIfIdle()
       }
     }
-    orca.panels.handle('talk', async () => ({ result: await talk(), listening }))
+    panels.handle('talk', async () => ({ result: await talk(), listening }))
     /** Listen / Stop. While Talk captures words it ends the capture and keeps the text in the box (no send). */
     const listenOrKeep = async (): Promise<WalkieState> => {
       if (listening) {
@@ -379,7 +431,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       }
       return c.listen()
     }
-    orca.panels.handle('listen', () => (fresh('listen') ? listenOrKeep() : c.state()))
+    panels.handle('listen', () => (fresh('listen') ? listenOrKeep() : c.state()))
     /**
      * Cancel (Circle): while Talk captures, ends the capture and throws the audio away (Windows
      * voice typing: also what it typed); else clears an unsent draft; else stops what is read aloud.
@@ -415,15 +467,15 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         return say('cmd.nothingToCancel')
       }
       orca.log(`cancel: ${what}`)
-      orca.panels.post('cancelled', { what })
+      panels.post('cancelled', { what })
       padSay('cancelled')
       return `${say(what === 'discarded' ? 'cmd.discarded' : what === 'deleted' ? 'cmd.deleted' : 'cmd.stopped')}.`
     }
-    orca.panels.handle('cancel', async () => {
+    panels.handle('cancel', async () => {
       await cancel()
       return c.state()
     })
-    orca.panels.handle('listening.get', () => (mode === 'local' ? { on: listening, local: true, phase: enginePhase } : { on: listening, phase: enginePhase }))
+    panels.handle('listening.get', () => (mode === 'local' ? { on: listening, local: true, phase: enginePhase } : { on: listening, phase: enginePhase }))
     const once = (action: string, run: () => Promise<string>) => async () => (fresh(action) ? run() : say('cmd.repeated'))
     const detail = (state: WalkieState) => state.detail
 
@@ -451,7 +503,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
      * when the same press arrives twice (the button read directly and the F-key a key mapper such as DSX sends).
      */
     const runKey = (action: Exclude<HotkeyAction, 'open'>, orcaFront: boolean, from: 'key' | 'button') => {
-      if (!orcaFront) return orca.log(`${action} ${from} ignored: Orca is not in front`)
+      if (!orcaFront && !overlay?.isOpen) return orca.log(`${action} ${from} ignored: Orca is not in front`)
       if (!fresh(`press:${action}`)) return
       void actions[action]()
         .then((result) => orca.log(`${action} ${from}: ${result}`))
@@ -529,6 +581,8 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     currentStt = deps.stt ?? null
     currentHotkey?.dispose()
     currentHotkey = null
+    void currentOverlay?.close().catch(() => {})
+    currentOverlay = null
     if (deps.hotkey) {
       let port: HotkeyPort | null = null
       const layer = new Layer({
@@ -538,6 +592,18 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         hide: async () => void (await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })),
         log: (message) => orca.log(message)
       })
+      overlay = deps.overlay?.({
+        helper: {
+          capture: (hwnd, file) => port?.capture?.(hwnd, file) ?? Promise.resolve(null),
+          place: (marker) => port?.place?.(marker) ?? Promise.resolve(false),
+          front: (hwnd) => port?.front(hwnd) ?? Promise.resolve(false)
+        },
+        handlers,
+        locale: () => c.ui,
+        log: (message) => orca.log(message),
+        onClosed: (previous) => orca.log(`overlay closed${previous ? `; focus back to ${previous}` : ''}`)
+      }) ?? null
+      currentOverlay = overlay
       port = deps.hotkey((press) => {
         if (press.action === 'open') {
           // The touchpad (read directly) and DSX's own F13 mapping are one press: the second is an echo.
@@ -547,6 +613,23 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
           }
           lastOpenAt = now()
           if (usesLocalStt()) void stt!.warm().catch((error) => orca.log(`transcriber warm-up failed: ${(error as Error).message}`))
+          // The overlay is open: the key closes it. Another app in front (a game): the key opens the overlay over it.
+          if (overlay?.isOpen) {
+            void closeOverlay().then(() => orca.log('open/close key: overlay closed'))
+            return
+          }
+          if (overlay && !press.orcaFront && c.currentSettings.overlay !== 'off') {
+            const over = overlay
+            void over
+              .open(press.foreground)
+              .then(async (result) => {
+                orca.log(`open/close key: overlay ${result}`)
+                // The overlay could not open (no browser, no picture of the screen): the old way, Orca forward.
+                if (result === 'failed') return orca.log(`open/close key: ${await layer.press(press)}`)
+              })
+              .catch((error) => orca.log(`overlay failed: ${(error as Error).message}`))
+            return
+          }
           // Closing while voice typing listens: turn it off first (it needs Orca in front).
           const before = listening && (mode === 'local' || press.orcaFront) ? stopListening() : Promise.resolve(false)
           void before
@@ -565,6 +648,8 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       currentHotkey = {
         front: (hwnd) => hotkey.front(hwnd),
         key: (action) => hotkey.key?.(action),
+        capture: (hwnd, file) => hotkey.capture?.(hwnd, file) ?? Promise.resolve(null),
+        place: (marker) => hotkey.place?.(marker) ?? Promise.resolve(false),
         dispose: () => {
           layer.dispose()
           hotkey.dispose()
@@ -618,6 +703,18 @@ const activate = createActivate((orca, notice) => {
       engine: new EdgeEngine(speaker, piperSynth(), undefined, 'wav'),
       available: piperInstalled
     }),
+    overlay:
+      process.platform === 'win32' && process.env.LOCALAPPDATA
+        ? (config) =>
+            new Overlay({
+              helper: config.helper,
+              handlers: config.handlers,
+              dir: path.join(process.env.LOCALAPPDATA!, 'walkie', 'overlay'),
+              locale: config.locale,
+              log: config.log,
+              onClosed: config.onClosed
+            })
+        : undefined,
     hotkey:
       process.platform === 'win32'
         ? (onPress) => {
@@ -638,6 +735,8 @@ export async function deactivate(): Promise<void> {
   currentPad = null
   const core = current
   current = null
+  await currentOverlay?.close().catch(() => false)
+  currentOverlay = null
   currentHotkey?.dispose()
   currentHotkey = null
   await core?.dispose()

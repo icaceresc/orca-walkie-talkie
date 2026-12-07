@@ -1,0 +1,47 @@
+/* The overlay: the panel as a glass card over a blurred, darkened picture of the screen it opened over. */
+html[data-overlay] body {
+  background: #04050b;
+}
+.screen-backdrop {
+  position: fixed;
+  inset: -4%;
+  background: #04050b url('./backdrop.png') center / cover no-repeat;
+  filter: blur(26px) brightness(0.42) saturate(1.12);
+  pointer-events: none;
+}
+html[data-overlay] .backdrop {
+  background: rgba(3, 5, 12, 0.34);
+}
+html[data-overlay] .aurora {
+  opacity: 0.6;
+}
+html[data-overlay] main {
+  height: min(92vh, 940px);
+  margin: 4vh auto;
+  max-width: 680px;
+  padding: 18px 18px 12px;
+  border-radius: 26px;
+  border: 1px solid var(--glass-line-strong);
+  background: rgba(7, 9, 19, 0.8);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+#overlay-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 5;
+  padding: 3px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+#overlay-close:hover,
+#overlay-close:focus-visible {
+  color: var(--fg);
+  border-color: var(--glass-line-strong);
+  background: rgba(255, 255, 255, 0.12);
+}

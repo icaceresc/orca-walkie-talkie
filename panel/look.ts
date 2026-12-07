@@ -93,8 +93,12 @@ export class MicMeter {
   private frame = 0
   private refused = false
   private token = 0
+  private readonly onLevel: (level: number) => void
 
-  constructor(private readonly onLevel: (level: number) => void) {}
+  // No parameter property: the overlay serves this file with its types stripped (node's strip-only mode).
+  constructor(onLevel: (level: number) => void) {
+    this.onLevel = onLevel
+  }
 
   async start(): Promise<void> {
     if (this.refused || this.stream || !navigator.mediaDevices?.getUserMedia) return

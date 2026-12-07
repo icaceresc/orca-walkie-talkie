@@ -39,6 +39,8 @@ declare module 'orca' {
     'bot.select': { input: { name: string }; output: WalkieState }
     'autoRead.set': { input: { value: boolean }; output: WalkieState }
     'notice.dismiss': { output: WalkieState }
+    /** The overlay's own Esc and button: closes it and gives focus back to the app it opened over. */
+    'overlay.close': { output: { ok: true } }
   }
   interface PluginPanelEvents {
     state: WalkieState

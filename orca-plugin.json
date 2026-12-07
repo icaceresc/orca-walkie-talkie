@@ -99,6 +99,21 @@
         ]
       },
       {
+        "key": "overlay",
+        "title": "Open key with another app in front",
+        "description": "With a game or another app in front, the open/close key (F13, the DualSense touchpad) shows the panel as an overlay over it, on a blurred and darkened picture of that screen. Or it can bring Orca forward, as before. A game in true exclusive full screen cannot be drawn over: use a window or borderless full screen.",
+        "type": "string",
+        "default": "auto",
+        "enum": [
+          "auto",
+          "off"
+        ],
+        "enumLabels": [
+          "Overlay over the app",
+          "Bring Orca forward"
+        ]
+      },
+      {
         "key": "chat",
         "title": "Where messages land",
         "description": "The bot's Home Chat, or one dedicated Walkie chat per bot (created on the first send and remembered).",
