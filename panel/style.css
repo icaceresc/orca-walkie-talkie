@@ -1892,7 +1892,7 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
 /* The card's "✕ acepta ★" hint only holds while the box is empty (with words in it, Cross sends them). */
 .ask-hint[data-draft='true'] .ask-hint-item.accept { display: none; }
 
-/* The logo, drawn to the 32 px pixel grid (panel/logo-32.svg): a small mark in the corner, behind the controls. */
+/* The logo (panel/logo.svg, the HD vector, never a pixelated copy): a small mark in the corner, behind the controls. */
 .brand {
   position: fixed;
   top: 10px;

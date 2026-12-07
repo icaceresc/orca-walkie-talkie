@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.1
+
+The logo is the HD vector everywhere, never a pixelated copy.
+
+- The corner mark in the panel and the overlay now draws the full vector logo (`panel/logo.svg`) instead of the 32 px pixel-grid drawing, which is removed.
+- Plugin icon (`assets/icon.png`) rebuilt from the final HD logo; `panel/logo.svg` and `docs/logo-claro.svg` refreshed from it.
+
 ## 1.2.0
 
 Answer a bot's questions with the D-pad, pick several options, answer by voice, and a quiet game
