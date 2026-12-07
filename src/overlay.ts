@@ -67,10 +67,16 @@ const BROWSERS = [
   ['LOCALAPPDATA', 'Google/Chrome/Application/chrome.exe']
 ] as const
 
+/** The worker's environment with the usual Program Files folders filled in when it does not carry them. */
+function browserEnv(): NodeJS.ProcessEnv {
+  return { ProgramFiles: 'C:/Program Files', 'ProgramFiles(x86)': 'C:/Program Files (x86)', ...process.env }
+}
+
 /** The browser the overlay uses: Edge (always there on Windows 11), else Chrome; null when neither is. */
-export function findBrowser(env: NodeJS.ProcessEnv = process.env, exists: (file: string) => boolean = existsSync): string | null {
+export function findBrowser(env: NodeJS.ProcessEnv = browserEnv(), exists: (file: string) => boolean = existsSync): string | null {
+  const lower = new Map(Object.entries(env).map(([key, value]) => [key.toLowerCase(), value]))
   for (const [variable, rest] of BROWSERS) {
-    const root = env[variable]
+    const root = env[variable] ?? lower.get(variable.toLowerCase())
     if (!root) continue
     const file = path.win32.join(root, ...rest.split('/'))
     if (exists(file)) return file
