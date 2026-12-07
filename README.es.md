@@ -38,7 +38,9 @@ texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese
    bot. Si el bot permite varias opciones, la Cruz marca y desmarca y el **Triángulo** confirma las
    marcadas. Si ninguna opción está marcada como recomendada, la Cruz te pide moverte primero: no
    se elige nada a ciegas. El **Cuadrado** responde por voz la pregunta que se ve: lo que digas va
-   como respuesta a esa pregunta, en el chat donde se hizo.
+   como respuesta a esa pregunta, en el chat donde se hizo. El bot recibe la respuesta como un
+   mensaje en ese chat; Orca deja el item en *Needs you* hasta que el propio bot lo mueva (no se
+   encontró un comando para que un plugin responda la tarjeta como lo hacen sus respuestas rápidas).
 
 El panel muestra un paso a la vez (Escuchando, Transcribiendo, Pensando, Hablando) con un color por
 paso; la luz del mando sigue la misma familia de colores (mirá DualSense más abajo). Las respuestas se leen en español o en inglés, según
@@ -70,9 +72,12 @@ eso, solo mientras la capa está abierta, el plugin oculta al juego el mando vir
 con [HidHide](https://github.com/nefarius/HidHide), y lo vuelve a mostrar al cerrarla (también al
 próximo arranque, si Orca se cerró en el medio). Nada cambia para siempre en DSX ni en HidHide.
 Límites: necesita HidHide instalado y con el ocultamiento activado (si no, no hace nada y el juego
-conserva el mando); el juego ve el mando desconectarse y reconectarse (algunos muestran un aviso);
-un mando que no pase por el mando virtual de DSX no se oculta. El ajuste **Mando con la capa
-abierta** lo desactiva.
+conserva el mando). Probado en vivo con un programa que no está en la lista de HidHide: el que abre
+el mando con la capa abierta no encuentra ningún mando, y lo recupera al cerrarla; pero un programa
+que ya tenía el mando abierto antes de abrir la capa lo sigue leyendo (Windows conserva su
+descriptor abierto), así que un juego que ya está corriendo puede seguir oyendo los botones. Un
+mando que no pase por el mando virtual de DSX no se oculta. El ajuste **Mando con la capa abierta**
+lo desactiva.
 
 ## Requisitos
 

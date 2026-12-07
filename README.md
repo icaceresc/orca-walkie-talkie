@@ -38,7 +38,9 @@ goes to the bot you picked, and the answer is read aloud in the bot's own voice.
    several options, Cross ticks and unticks and **Triangle** confirms the ticked set. If no option
    is marked as recommended, Cross asks you to move first: nothing is chosen blind.
    **Square** answers the question on screen by voice: whatever you say goes as the answer to that
-   question, in the chat where it was asked.
+   question, in the chat where it was asked. The bot receives the answer as a message in that chat;
+   Orca keeps the item in *Needs you* until the bot itself moves it (no command was found for a plugin
+   to answer the card as the owner does with its quick replies).
 
 The panel shows one step at a time (Escuchando, Transcribiendo, Pensando, Hablando) with one colour
 per step; the controller's light follows the same family of colours (see DualSense below). The panel itself is in Spanish; the answers
@@ -70,9 +72,12 @@ only while the overlay is open, the plugin hides DSX's virtual Xbox 360 pad from
 [HidHide](https://github.com/nefarius/HidHide), and shows it again when the overlay closes (also at
 the next start, if Orca was closed in between). Nothing is changed for good in DSX or HidHide.
 Limits: it needs HidHide installed with its hiding switched on (otherwise it does nothing and the
-game keeps the controller); the game sees the pad disconnect and reconnect (some games show a
-notice); a pad that does not go through DSX's virtual pad is not hidden. The setting **Controller
-while the overlay is open** turns it off.
+game keeps the controller). Tried live with a program that is not in HidHide's list: one that opens
+the pad while the overlay is open finds no controller, and gets it back when the overlay closes; but
+a program that already had the pad open before the overlay opened keeps reading it (Windows keeps
+its open handle), so a game that is already running may still hear the buttons. A pad that does not
+go through DSX's virtual pad is not hidden. The setting **Controller while the overlay is open**
+turns it off.
 
 ## Requirements
 

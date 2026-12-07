@@ -544,6 +544,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     let panelVisible = false
     let panelSeenAt = -Infinity
     panels.handle('ui.visible', ({ visible }) => {
+      if ((visible === true) !== panelVisible) orca.log(`panel ${visible === true ? 'shown' : 'hidden'}`)
       panelVisible = visible === true
       panelSeenAt = now()
       return { ok: true as const }

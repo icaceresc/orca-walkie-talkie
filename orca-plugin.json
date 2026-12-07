@@ -121,7 +121,7 @@
       {
         "key": "overlayPadLock",
         "title": "Controller while the overlay is open",
-        "description": "While the overlay is open, the game stops hearing the controller, so a button used on the panel does not also act in the game. It hides DSX's virtual Xbox 360 pad with HidHide only for that time, and shows it again when the overlay closes (or at the next start, if Orca was closed meanwhile). Nothing in DSX or HidHide is changed for good. It needs HidHide with hiding switched on; the game sees the pad disconnect and reconnect.",
+        "description": "While the overlay is open, the game stops hearing the controller, so a button used on the panel does not also act in the game. It hides DSX's virtual Xbox 360 pad with HidHide only for that time, and shows it again when the overlay closes (or at the next start, if Orca was closed meanwhile). Nothing in DSX or HidHide is changed for good. It needs HidHide with hiding switched on. A game that already had the pad open before the overlay opened may keep hearing it.",
         "type": "string",
         "default": "auto",
         "enum": [

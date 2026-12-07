@@ -18,7 +18,11 @@ behind the overlay. The final logo.
 - **The game does not hear the controller while the overlay is open.** Only for that time, DSX's
   virtual Xbox 360 pad is hidden from the game with HidHide, and shown again when the overlay
   closes (or at the next start). Nothing is changed for good in DSX or HidHide. New setting
-  **Controller while the overlay is open**. The game sees the pad disconnect and reconnect.
+  **Controller while the overlay is open**. Limit, tried live: a program that opens the pad while
+  the overlay is open finds none; one that already had it open keeps reading it, so a game already
+  running may still hear the buttons.
+- The answer reaches the bot as a message in the question's chat; Orca keeps the item in Needs you
+  until the bot moves it (no command was found for a plugin to answer the card itself).
 - The final logo: plugin icon, panel and overlay, READMEs and the social preview.
 - Command title: Cross chooses the highlighted option instead of accepting the recommended one.
 
