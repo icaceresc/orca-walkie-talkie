@@ -184,6 +184,8 @@ test('the browser: Edge first, then Chrome, else none; its own profile, no first
   assert.ok(args.includes('--user-data-dir=C:\\p') && args.includes('--no-first-run') && args.includes('--kiosk'))
   assert.ok(args.includes('--window-position=1960,40'))
   assert.equal(args.at(-1), 'http://127.0.0.1:1/t/')
+  assert.ok(args.includes('--disable-backgrounding-occluded-windows') && args.some((x) => x.includes('CalculateNativeWinOcclusion')))
+  assert.ok(!args.some((x) => x.includes('remote-debugging')))
   assert.ok(!browserArgs('u', 'p', null).some((a) => a.startsWith('--window-position')))
 })
 

@@ -95,7 +95,10 @@ export function browserArgs(url: string, profile: string, bounds: ScreenBounds |
     '--disable-session-crashed-bubble',
     '--hide-crash-restore-bubble',
     '--disable-infobars',
-    '--disable-features=Translate,msEdgeSidebarV2,msUndersideButton,msShoreline',
+    // Without these Edge treats the window as hidden behind the game and never paints it.
+    '--disable-features=Translate,msEdgeSidebarV2,msUndersideButton,msShoreline,CalculateNativeWinOcclusion',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
     '--autoplay-policy=no-user-gesture-required',
     ...(bounds ? [`--window-position=${bounds.x + 40},${bounds.y + 40}`] : []),
     '--kiosk',

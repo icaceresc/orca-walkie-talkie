@@ -6,7 +6,7 @@ html[data-overlay] body {
   position: fixed;
   inset: -4%;
   background: #04050b url('./backdrop.png') center / cover no-repeat;
-  filter: blur(26px) brightness(0.42) saturate(1.12);
+  filter: blur(22px) brightness(0.5) saturate(1.1);
   pointer-events: none;
 }
 html[data-overlay] .backdrop {
