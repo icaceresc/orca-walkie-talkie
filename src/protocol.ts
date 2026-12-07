@@ -11,6 +11,8 @@ export type PanelAction = 'talk' | 'send' | 'listen' | 'previousBot' | 'nextBot'
 declare module 'orca' {
   interface PluginRequests {
     'state.get': { output: WalkieState }
+    /** The panel tells Orca's UI language (BCP-47), which picks the interface text unless a language is forced. */
+    'ui.locale': { input: { locale: string }; output: WalkieState }
     'bots.refresh': { output: WalkieState }
     /** The panel's box after every edit, with the panel's edit counter. */
     'draft.set': { input: { text: string; revision: number }; output: { ok: true } }

@@ -146,6 +146,10 @@ specification; no code was copied.
 
 Settings → Plugins → Walkie Talkie for Orca.
 
+- **Interface language**: the panel, the status bar and the plugin's own messages follow Orca's
+  language (English, or Spanish for any Spanish locale); this setting forces English or Spanish.
+  Command titles and this settings page are always in English: Orca has no translations for a
+  plugin's own manifest.
 - **Where messages land**: the bot's Home Chat (default) or one dedicated Walkie chat per bot.
 - **Read answers aloud automatically**, and **Tell the bot its answer will be read aloud** (one
   short line asking for a short, plain answer).

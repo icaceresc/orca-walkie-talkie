@@ -151,6 +151,10 @@ ayudante, o sin mando conectado, el plugin funciona igual que antes. Los reporte
 
 Ajustes → Plugins → Walkie Talkie for Orca.
 
+- **Idioma de la interfaz**: el panel, la barra de estado y los mensajes del propio plugin siguen el
+  idioma de Orca (español para cualquier variante, inglés para el resto); este ajuste fuerza inglés o
+  español. Los títulos de los comandos y esta página de ajustes quedan siempre en inglés: Orca no
+  traduce el manifiesto de un plugin.
 - **Dónde caen los mensajes**: el Home Chat del bot (por defecto) o un chat Walkie dedicado por bot.
 - **Leer las respuestas en voz alta automáticamente**, y **Avisarle al bot que su respuesta se
   leerá en voz alta** (una línea corta que pide una respuesta breve y simple).

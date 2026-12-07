@@ -9,6 +9,7 @@ import type { Ask, Bot, Chat } from './bots.ts'
 import { Mailbox, type MailboxCli, type StorePort, type StoredAnswer, type Timer } from './mailbox.ts'
 import { detectLang, speakable, subjectOf, type Lang } from './text.ts'
 import { edgeVoice, isVoice, sampleFor, VOICES, voiceFor, type VoiceOption } from './voices.ts'
+import { resolveLang, t, type LanguageSetting } from '../panel/i18n.ts'
 
 export { ANSWER_TIMEOUT_MS, MAILBOX_GRACE_MS } from './mailbox.ts'
 
@@ -46,6 +47,8 @@ export type WalkieState = {
   draft: string
   /** The draft's revision (the UI's edit counter); a UI continues counting from it. */
   revision: number
+  /** The language of the interface text: Orca's own, or the one the setting forces. */
+  lang: Lang
   /** What the selected bot is doing. */
   status: Status
   /** One plain sentence about `status` ("Waiting for Orion…", or an error's reason). */
@@ -73,6 +76,8 @@ export type Settings = {
   /** Filled per reading from the bot's own voice (src/voices.ts), not a setting. */
   voiceEs: string
   voiceEn: string
+  /** The interface language, filled per reading (for the notices the voice raises). */
+  ui?: Lang
   /** Percent; 0 is normal speed. */
   rate: number
   /** 0-100. */
@@ -82,6 +87,8 @@ export type Settings = {
   dictation: 'local' | 'windows'
   /** Language the local engine listens for: both Spanish and English, or one of them. */
   dictationLanguage: 'auto' | 'es' | 'en'
+  /** The interface language: Orca's own (auto), or English or Spanish. */
+  language: LanguageSetting
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -94,7 +101,8 @@ export const DEFAULT_SETTINGS: Settings = {
   volume: 100,
   spokenHint: true,
   dictation: 'local',
-  dictationLanguage: 'auto'
+  dictationLanguage: 'auto',
+  language: 'auto'
 }
 
 /** Reads settings from any JSON-ish record, keeping defaults for missing or wrong values. */
@@ -104,6 +112,7 @@ export function readSettings(all: Record<string, unknown>): Settings {
   if (all.engine === 'edge' || all.engine === 'windows') s.engine = all.engine
   if (all.dictation === 'local' || all.dictation === 'windows') s.dictation = all.dictation
   if (all.dictationLanguage === 'auto' || all.dictationLanguage === 'es' || all.dictationLanguage === 'en') s.dictationLanguage = all.dictationLanguage
+  if (all.language === 'auto' || all.language === 'es' || all.language === 'en') s.language = all.language
   if (typeof all.rate === 'number' && Number.isFinite(all.rate)) s.rate = all.rate
   if (typeof all.volume === 'number' && Number.isFinite(all.volume)) s.volume = all.volume
   for (const key of ['autoRead', 'spokenHint'] as const) {
@@ -163,13 +172,13 @@ const realTimer = (fn: () => void, ms: number): Timer => {
 /** The line read aloud when a bot asks its owner something. */
 function askLine(bot: string, ask: Ask, lang: Lang): string {
   const parts = ask.decisions.map((d) => {
-    const options = d.options.map((o) => (o.recommended ? `${o.label}, ${lang === 'es' ? 'recomendada' : 'recommended'}` : o.label))
-    return options.length ? `${d.question} ${lang === 'es' ? 'Opciones' : 'Options'}: ${options.join('; ')}.` : d.question
+    const options = d.options.map((o) => (o.recommended ? `${o.label}, ${t(lang, 'say.recommended')}` : o.label))
+    return options.length ? `${d.question} ${t(lang, 'say.options')}: ${options.join('; ')}.` : d.question
   })
   const body = parts.length ? parts.join(' ') : ask.context
   const accept = ask.decisions.length && ask.decisions.every((d) => d.options.some((o) => o.recommended))
-  const tail = accept ? (lang === 'es' ? ' Cruz acepta la recomendada.' : ' Cross accepts the recommended one.') : ''
-  return `${bot} ${lang === 'es' ? 'pregunta' : 'asks'}: ${body}${tail}`
+  const tail = accept ? t(lang, 'say.accepts') : ''
+  return `${bot} ${t(lang, 'say.asks')}: ${body}${tail}`
 }
 
 const HINT: Record<Lang, string> = {
@@ -192,6 +201,8 @@ export class WalkieCore {
   private notice: string | null = null
   private focus: FocusRequest | null = null
   private settings: Settings = { ...DEFAULT_SETTINGS }
+  /** Orca's UI language as the panel reported it (BCP-47); null until a panel has. */
+  private locale: string | null = null
   private speechQueue: Promise<unknown> = Promise.resolve()
   private disposed = false
   /** Each bot's chosen voice (id), by bot name; a bot not here has its starting voice. */
@@ -231,6 +242,7 @@ export class WalkieCore {
       store: deps.store,
       log: this.log,
       now: this.now,
+      lang: () => this.ui,
       setTimer: deps.setTimer,
       sleep: deps.sleep,
       events: {
@@ -283,6 +295,8 @@ export class WalkieCore {
         return fallback
       }
     }
+    const locale = await get<unknown>('locale', null)
+    if (typeof locale === 'string') this.locale = locale
     this.selected = await get<string | null>('selected', null)
     this.draft = await get('draft', '')
     const voices = await get<Record<string, unknown>>('voices', {})
@@ -315,6 +329,20 @@ export class WalkieCore {
     await this.mailbox.dispose()
   }
 
+  /** The language of the interface text now: the forced one, else Orca's, else English. */
+  get ui(): Lang {
+    return resolveLang(this.settings.language, this.locale)
+  }
+
+  /** The panel tells Orca's UI language (BCP-47); it decides the interface text when the setting is auto. */
+  setLocale(locale: string): WalkieState {
+    if (typeof locale === 'string' && locale.trim() && locale !== this.locale) {
+      this.locale = locale.trim().slice(0, 35)
+      this.save('locale', this.locale)
+    }
+    return this.changed()
+  }
+
   async reloadSettings(): Promise<WalkieState> {
     try {
       this.settings = readSettings(await this.deps.settings.get())
@@ -338,25 +366,26 @@ export class WalkieCore {
   state(): WalkieState {
     const bot = this.selected
     let status: Status = 'idle'
-    let detail = 'Ready.'
+    const ui = this.ui
+    let detail = t(ui, 'detail.ready')
     const stored = bot ? this.mailbox.answers[bot] : undefined
     const answer = stored ? { text: stored.text, subject: stored.subject, at: stored.at } : null
     if (!bot) {
-      detail = this.bots.length ? 'Pick a bot.' : 'No bots yet: create one in Orca.'
+      detail = t(ui, this.bots.length ? 'detail.pick' : 'detail.noBots')
     } else if (this.speakingBot === bot) {
       status = 'speaking'
-      detail = `Reading ${bot}'s answer…`
+      detail = t(ui, 'detail.reading', { bot })
     } else if (this.sendingBot === bot) {
       status = 'sending'
-      detail = `Sending to ${bot}…`
+      detail = t(ui, 'detail.sending', { bot })
     } else if (this.mailbox.pendingBots().includes(bot)) {
       status = 'waiting'
-      detail = `Waiting for ${bot}…`
+      detail = t(ui, 'detail.waiting', { bot })
     } else if (this.errors[bot]) {
       status = 'error'
       detail = this.errors[bot]
     } else if (answer) {
-      detail = 'Done.'
+      detail = t(ui, 'detail.done')
     }
     const focus = this.focus && this.now() - this.focus.at < FOCUS_TTL_MS ? this.focus : null
     return {
@@ -370,6 +399,7 @@ export class WalkieCore {
       selected: bot,
       draft: this.draft,
       revision: this.draftRev,
+      lang: ui,
       status,
       detail,
       answer,
@@ -465,7 +495,7 @@ export class WalkieCore {
     if (announce) {
       // Switching cancels what is reading and anything queued, then says the new name.
       this.stop()
-      void this.say(bot.name, detectLang(bot.specialty, 'es'), null, bot.name)
+      void this.say(bot.name, detectLang(bot.specialty, this.ui), null, bot.name)
     }
     // The new bot's open question (read aloud right after its name, once).
     void this.refreshAsk(bot.name)
@@ -488,7 +518,7 @@ export class WalkieCore {
     if (this.sendingBot || this.answering) return { outcome: 'busy', state: this.changed() }
     // Each revision is sent once, whichever path (panel or Orca shortcut) asks first.
     if (rev !== undefined && rev <= this.sentRev) return { outcome: 'already', state: this.changed() }
-    if (!bot) return { outcome: 'no-bot', state: this.fail(null, 'Pick a bot first.') }
+    if (!bot) return { outcome: 'no-bot', state: this.fail(null, t(this.ui, 'err.pickFirst')) }
     if (!message) return { outcome: 'empty', state: this.changed() }
     const claimed = this.sentRev
     if (rev !== undefined) this.sentRev = rev
@@ -496,14 +526,14 @@ export class WalkieCore {
     delete this.errors[bot]
     this.changed()
     try {
-      const lang = detectLang(message, 'es')
+      const lang = detectLang(message, this.ui)
       const chatMode = this.settings.chat
       const chatId = chatMode === 'dedicated' ? await this.dedicatedChat(bot) : null
       if (chatMode === 'dedicated' && !chatId && this.mailbox.awaitingNewChat(bot)) {
         // A second "new chat" before the first is answered would split the conversation.
         this.sendingBot = null
         this.sentRev = claimed
-        this.notice = `Wait for ${bot}'s first answer in its dedicated chat.`
+        this.notice = t(this.ui, 'err.waitFirst', { bot })
         return { outcome: 'wait', state: this.changed() }
       }
       await this.mailbox.ask({
@@ -524,7 +554,7 @@ export class WalkieCore {
       this.sendingBot = null
       // Not sent: the same text can be sent again.
       this.sentRev = claimed
-      return { outcome: 'failed', state: this.fail(bot, `Could not send to ${bot}: ${(error as Error).message}`) }
+      return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.sendFailed', { bot, error: (error as Error).message })) }
     }
   }
 
@@ -577,8 +607,8 @@ export class WalkieCore {
     }
     const full = text ?? this.mailbox.answers[bot]?.text
     if (!full) return Promise.resolve()
-    // A text with no clear language is Spanish (the owner's): never an English voice reading it.
-    const lang = detectLang(full, 'es')
+    // A text with no clear language is read in the interface language (the owner's).
+    const lang = detectLang(full, this.ui)
     const spoken = speakable(full, lang)
     return this.say(named ? `${bot}: ${spoken}` : spoken, lang, bot)
   }
@@ -606,7 +636,7 @@ export class WalkieCore {
         this.log(`speaking (${lang}): ${text.slice(0, 80)}${text.length > 80 ? '…' : ''}`)
         await this.deps.voice.speak(text, lang, this.voiceSettings(voiceBot))
       } catch (error) {
-        if (bot) this.errors[bot] = `Could not read the answer aloud: ${(error as Error).message}`
+        if (bot) this.errors[bot] = t(this.ui, 'err.readFailed', { error: (error as Error).message })
         this.log(`speech failed: ${(error as Error).message}`)
       } finally {
         if (gen === this.speechGen) {
@@ -628,8 +658,8 @@ export class WalkieCore {
     if (!bot) return this.changed()
     if (!this.mailbox.answers[bot]) {
       // In the language of the bot (a Spanish bot is not answered in English).
-      const lang = detectLang(this.bots.find((b) => b.name === bot)?.specialty ?? '', 'es')
-      void this.say(lang === 'es' ? `Todavía no hay respuesta de ${bot}.` : `${bot}: no answer yet.`, lang, null)
+      const lang = detectLang(this.bots.find((b) => b.name === bot)?.specialty ?? '', this.ui)
+      void this.say(t(lang, 'say.noAnswer', { bot }), lang, null)
     }
     else void this.read(bot)
     return this.changed()
@@ -638,7 +668,7 @@ export class WalkieCore {
   /** The settings for reading as `bot`: its voice in Spanish and the paired one in English. */
   private voiceSettings(bot: string | null): Settings {
     const id = voiceFor(bot ?? this.selected ?? '', this.voices)
-    return { ...this.settings, voiceEs: edgeVoice(id, 'es'), voiceEn: edgeVoice(id, 'en') }
+    return { ...this.settings, voiceEs: edgeVoice(id, 'es'), voiceEn: edgeVoice(id, 'en'), ui: this.ui }
   }
 
   // ---------------------------------------------------------------- voices
@@ -649,7 +679,7 @@ export class WalkieCore {
     this.voices[bot] = id
     this.save('voices', this.voices)
     this.stop()
-    void this.say(sampleFor(bot, 'es'), 'es', null, bot)
+    void this.say(sampleFor(bot, this.ui), this.ui, null, bot)
     return this.changed()
   }
 
@@ -758,7 +788,7 @@ export class WalkieCore {
       if (ask && bot === this.selected && !this.announced.has(ask.eventId)) {
         this.announced.add(ask.eventId)
         if (this.settings.autoRead) {
-          const lang = detectLang(ask.decisions.map((d) => d.question).join(' ') || ask.context, 'es')
+          const lang = detectLang(ask.decisions.map((d) => d.question).join(' ') || ask.context, this.ui)
           const eventId = ask.eventId
           void this.say(speakable(askLine(bot, ask, lang), lang), lang, bot, bot, () => this.asks[bot]?.eventId === eventId)
         }
@@ -797,32 +827,33 @@ export class WalkieCore {
       try {
         ask = await this.refreshAsk(bot, true)
       } catch (error) {
-        return { outcome: 'failed', state: this.fail(bot, `Could not check ${bot}'s question: ${(error as Error).message}`) }
+        return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.checkFailed', { bot, error: (error as Error).message })) }
       }
       if (this.selected !== bot) return { outcome: 'none', state: this.changed() }
       if (!ask) return { outcome: 'none', state: this.changed() }
       if (ask.eventId !== shown) {
         // New or replaced while the person was not looking: show it, do not answer it blind.
-        this.showNotice(detectLang(ask.context, 'es') === 'es' ? 'La pregunta cambió: mirala y elegí de nuevo.' : 'The question changed: look at it and choose again.')
+        this.showNotice(t(this.ui, 'notice.questionChanged'))
         return { outcome: 'changed', state: this.changed() }
       }
       if (!choice && this.draft.trim()) return { outcome: 'changed', state: this.changed() }
-      const es = detectLang(ask.decisions.map((d) => d.question).join(' ') || ask.context, 'es') === 'es'
+      // The notices are in the interface language; what goes to the bot follows the question's own.
+      const es = detectLang(ask.decisions.map((d) => d.question).join(' ') || ask.context, this.ui) === 'es'
       if (!ask.chatId) {
-        this.showNotice(es ? 'No sé en qué chat se hizo la pregunta: respondela en Orca.' : "I don't know which chat the question was asked in: answer it in Orca.")
+        this.showNotice(t(this.ui, 'notice.unknownChat'))
         return { outcome: 'failed', state: this.changed() }
       }
       const picks: string[] = []
       for (const [i, d] of ask.decisions.entries()) {
         const pick = choice && i === choice.index ? d.options.find((o) => o.label === choice.label) : d.options.find((o) => o.recommended)
         if (!pick) {
-          this.showNotice(es ? 'No hay una opción marcada: elegí una tocándola.' : 'No option is marked: tap one to choose it.')
+          this.showNotice(t(this.ui, 'notice.noMarked'))
           return { outcome: 'no-recommended', state: this.changed() }
         }
         picks.push(pick.label)
       }
       if (!picks.length) {
-        this.showNotice(es ? 'Esa pregunta pide palabras: □ y respondé hablando.' : 'That question wants words: press □ and answer by voice.')
+        this.showNotice(t(this.ui, 'notice.wantsWords'))
         return { outcome: 'no-recommended', state: this.changed() }
       }
       const lang: Lang = es ? 'es' : 'en'
@@ -842,7 +873,7 @@ export class WalkieCore {
         })
       } catch (error) {
         this.sendingBot = null
-        return { outcome: 'failed', state: this.fail(bot, `Could not answer ${bot}: ${(error as Error).message}`) }
+        return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.answerFailed', { bot, error: (error as Error).message })) }
       }
       this.sendingBot = null
       this.markAnswered(ask.eventId)

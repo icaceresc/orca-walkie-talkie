@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "walkie",
   "name": "Walkie Talkie for Orca",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Talk to your Orca Bots with your voice: pick a bot, dictate (local Whisper, Spanish or English), send, and hear the answer read aloud. Windows; a game controller (DualSense) can drive it.",
   "author": {
     "name": "Walkie Talkie for Orca contributors"
@@ -81,6 +81,23 @@
       }
     ],
     "settings": [
+      {
+        "key": "language",
+        "title": "Interface language",
+        "description": "The language of the panel, the status bar and the plugin's own messages. Automatic follows Orca's language (English, or Spanish for any Spanish locale). Command titles and this settings page are always English.",
+        "type": "string",
+        "default": "auto",
+        "enum": [
+          "auto",
+          "en",
+          "es"
+        ],
+        "enumLabels": [
+          "Automatic (Orca's language)",
+          "English",
+          "Español"
+        ]
+      },
       {
         "key": "chat",
         "title": "Where messages land",

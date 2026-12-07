@@ -163,7 +163,7 @@ test('Narrator retries Edge once, then falls back; Spanish is never read by an E
   assert.deepEqual(said.map((s) => s.lang), ['en'])
   assert.equal(notices.length, 2)
   assert.match(notices[0], /Edge voices failed .*offline.*using voices on this PC/)
-  assert.match(notices[1], /No hay una voz en español/)
+  assert.match(notices[1], /There is no offline Spanish voice/)
   await narrator.speak('Again.', 'en', settings)
   assert.equal(notices.length, 2, 'each notice once')
 })
@@ -262,4 +262,15 @@ test('V9 dispose stops the helper before deleting files, and retries a file stil
   assert.equal(existsSync(file), true)
   await new Promise((r) => setTimeout(r, 40))
   assert.equal(existsSync(file), false, 'deleted on the retry')
+})
+
+test('the notices of the voice follow the interface language', async () => {
+  const { speaker } = fakeSpeaker()
+  ;(speaker as unknown as { voices: () => Promise<unknown[]> }).voices = async () => [{ name: 'Microsoft David Desktop', culture: 'en-US', enabled: true }]
+  const notices: string[] = []
+  const failingEdge = { speak: async () => Promise.reject(new EdgeError('offline')) }
+  const narrator = new Narrator(speaker, failingEdge, new WindowsEngine(speaker), (m) => notices.push(m), null, 1)
+  await narrator.speak('Hola, ¿cómo estás?', 'es', { ...settings, ui: 'es' })
+  assert.match(notices[0], /Fallaron las voces de Edge \(offline\)/)
+  assert.match(notices[1], /No hay una voz en español/)
 })

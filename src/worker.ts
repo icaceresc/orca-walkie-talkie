@@ -10,6 +10,7 @@ import { WalkieCore, type CoreDeps, type WalkieState } from './core.ts'
 import { GlobalHotkey, Layer, type HotkeyAction, type HotkeyPress } from './hotkey.ts'
 import { DualSensePad, FeedbackTracker, gainOf, type PadButton, type PadOutputs, type PadPort } from './pad.ts'
 import { importOnce, IMPORT_FILE } from './importer.ts'
+import { PRODUCT, t, type MessageKey } from '../panel/i18n.ts'
 import { Speaker } from './speaker.ts'
 import { LocalStt, type SttPort } from './stt.ts'
 import { EdgeEngine, Narrator, WindowsEngine } from './speech/index.ts'
@@ -56,7 +57,7 @@ export type WorkerDeps = Pick<CoreDeps, 'voice' | 'now' | 'setTimer' | 'sleep'> 
 }
 
 const TONE = { idle: 'neutral', sending: 'accent', waiting: 'accent', speaking: 'success', error: 'danger' } as const
-const WORD = { idle: '', sending: ' · sending', waiting: ' · waiting', speaking: ' · speaking', error: ' · error' } as const
+const WORD = { sending: 'bar.sending', waiting: 'bar.waiting', speaking: 'bar.speaking', error: 'bar.error' } as const
 
 let current: WalkieCore | null = null
 let currentHotkey: HotkeyPort | null = null
@@ -83,24 +84,27 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       void orca.host
         .call('statusBar.update', {
           id: STATUS_ITEM,
-          text: `${state.selected ?? 'Walkie'}${WORD[state.status]}`,
+          text: `${state.selected ?? 'Walkie'}${state.status === 'idle' ? '' : t(state.lang, WORD[state.status])}`,
           tone: TONE[state.status],
-          tooltip: `Walkie Talkie for Orca: ${state.detail} Press to talk.`
+          tooltip: `${PRODUCT}: ${state.detail} ${t(state.lang, 'cmd.pressTalk')}`
         })
         .catch(() => {})
     })
     c.onFocus((request) => orca.panels.post('focus', request))
     orca.settings.onDidChange(() => void c.reloadSettings())
 
+    /** `Walkie Talkie for Orca: <message>` in the interface language, for what a command answers. */
+    const say = (key: MessageKey, vars?: Record<string, string>) => `${PRODUCT}: ${t(c.ui, key, vars)}`
     const last = new Map<string, number>()
     const fresh = (action: string): boolean => {
-      const t = now()
-      if (t - (last.get(action) ?? -Infinity) < DEDUPE_MS) return false
-      last.set(action, t)
+      const at = now()
+      if (at - (last.get(action) ?? -Infinity) < DEDUPE_MS) return false
+      last.set(action, at)
       return true
     }
 
     orca.panels.handle('state.get', () => c.state())
+    orca.panels.handle('ui.locale', ({ locale }) => c.setLocale(String(locale ?? '')))
     orca.panels.handle('bots.refresh', () => c.refreshBots())
     orca.panels.handle('draft.set', ({ text, revision }) => {
       c.setDraft(String(text ?? ''), Number(revision))
@@ -231,11 +235,11 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
             outcome = 'text'
           } else {
             outcome = 'empty'
-            c.showNotice('No escuché nada: probá de nuevo con □.')
+            c.showNotice(t(c.ui, 'notice.heardNothing'))
           }
         } catch (error) {
           orca.log(`talk: transcription failed: ${(error as Error).message}`)
-          c.showNotice(`No pude transcribir: ${(error as Error).message}`)
+          c.showNotice(t(c.ui, 'notice.transcribeFailed', { error: (error as Error).message }))
         } finally {
           postPhase('idle')
           // Cyan ends here: a send turns it purple at once (idle waits before it lets go of the colour).
@@ -258,11 +262,11 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     const sendNow = async (alreadyRefused = false): Promise<string> => {
       const { outcome, state } = await c.send()
       if (outcome === 'empty') {
-        c.showNotice('No hay nada para enviar: □ y hablá primero.')
+        c.showNotice(t(c.ui, 'notice.nothingToSend'))
         // An empty recording was refused when it ended (cyan, then amber): one "no" per press.
         if (!alreadyRefused) padSay('blocked')
       }
-      return outcome === 'busy' ? 'Still sending…' : outcome === 'already' ? 'Already sent' : detail(state)
+      return outcome === 'busy' ? t(c.ui, 'cmd.stillSending') : outcome === 'already' ? t(c.ui, 'cmd.alreadySent') : detail(state)
     }
     /**
      * Cross: with words in the box it sends them; with none it accepts the recommended option of
@@ -270,21 +274,21 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
      * nothing to send. Square (talk again) is what records and sends by voice.
      */
     const crossAction = async (): Promise<string> => {
-      if (!fresh('cross')) return 'Walkie Talkie for Orca: repeated press ignored.'
+      if (!fresh('cross')) return say('cmd.repeated')
       if (listening) return sendSpoken()
-      if (finishing || starting || startingWin) return 'Walkie Talkie for Orca: still finishing the message.'
+      if (finishing || starting || startingWin) return say('cmd.finishing')
       if (!c.state().draft.trim()) {
         const { outcome, state } = await c.acceptAsk()
         if (outcome === 'answered') {
           padSay('accepted')
-          return `Answered ${state.selected ?? ''}'s question.`
+          return t(c.ui, 'cmd.answered', { bot: state.selected ?? '' })
         }
-        if (outcome === 'busy') return 'Still sending…'
+        if (outcome === 'busy') return t(c.ui, 'cmd.stillSending')
         if (outcome === 'no-recommended') {
           padSay('blocked')
-          return 'Walkie Talkie for Orca: no option is marked; choose one in the panel.'
+          return say('cmd.noMarked')
         }
-        if (outcome === 'changed') return 'Walkie Talkie for Orca: the question changed; look at the new one.'
+        if (outcome === 'changed') return say('cmd.questionChanged')
         if (outcome === 'failed') return detail(state)
       }
       return sendNow()
@@ -308,7 +312,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     /** Cancel arrived while the model was still loading: the recording must not start. */
     let abortStart = false
     const talkLocal = async (engine: SttPort): Promise<string> => {
-      if (starting) return 'Walkie Talkie for Orca: still loading the voice model.'
+      if (starting) return say('cmd.loadingModel')
       mode = 'local'
       starting = true
       // The bot that was talking falls silent now, not when the model is ready.
@@ -320,16 +324,16 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         if (abortStart) {
           abortStart = false
           engine.cancel()
-          return 'Walkie Talkie for Orca: cancelled before recording.'
+          return say('cmd.cancelledEarly')
         }
         setListening(true)
         orca.log(`talk: recording from ${mic}`)
-        return 'Walkie Talkie for Orca: listening (local transcription).'
+        return say('cmd.listeningLocal')
       } catch (error) {
         setListening(false)
         orca.log(`talk: could not start the local transcriber: ${(error as Error).message}`)
-        c.showNotice(`No pude abrir el micrófono o el transcriptor: ${(error as Error).message}`)
-        return `Walkie Talkie for Orca: ${(error as Error).message}`
+        c.showNotice(t(c.ui, 'notice.micFailed', { error: (error as Error).message }))
+        return `${PRODUCT}: ${(error as Error).message}`
       } finally {
         starting = false
         abortStart = false
@@ -340,25 +344,25 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     /** Windows voice typing is being turned on (showing the panel, waiting for focus). */
     let startingWin = false
     const talk = async (): Promise<string> => {
-      if (!fresh('talk')) return 'Walkie Talkie for Orca: repeated press ignored.'
+      if (!fresh('talk')) return say('cmd.repeated')
       if (listening) return sendSpoken()
       // The last recording is still being turned into words: a new one now would mix with it.
-      if (finishing) return 'Walkie Talkie for Orca: still finishing the message.'
+      if (finishing) return say('cmd.finishing')
       if (usesLocalStt()) return talkLocal(stt!)
       mode = 'windows'
       c.beginDictation()
       startingWin = true
       try {
         if (!dictate) {
-          return (await showPanel()) ? 'Walkie Talkie for Orca: panel shown; now press Win+H to dictate.' : 'Walkie Talkie for Orca: now press Win+H to dictate.'
+          return (await showPanel()) ? say('cmd.panelShownWinH') : say('cmd.nowWinH')
         }
         orca.log('talk: showing the panel, waiting for the box to take focus')
         const focused = waitFocus(2_500)
         const shown = await showPanel()
-        if (!(await focused)) return shown ? 'Walkie Talkie for Orca: the message box could not take focus.' : 'Walkie Talkie for Orca: now press Win+H to dictate.'
-        if (!(await dictate())) return 'Walkie Talkie for Orca: Orca is not in front; press Win+H to dictate.'
+        if (!(await focused)) return shown ? say('cmd.noFocus') : say('cmd.nowWinH')
+        if (!(await dictate())) return say('cmd.notInFront')
         setListening(true)
-        return 'Walkie Talkie for Orca: listening (voice typing on).'
+        return say('cmd.listeningWindows')
       } finally {
         startingWin = false
         endIfIdle()
@@ -381,13 +385,13 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
      * voice typing: also what it typed); else clears an unsent draft; else stops what is read aloud.
      */
     const cancel = async (): Promise<string> => {
-      if (!fresh('cancel')) return 'Walkie Talkie for Orca: repeated press ignored.'
+      if (!fresh('cancel')) return say('cmd.repeated')
       // Words are being finished (transcribed, sent): cancelling now would delete a draft the send still uses.
       if (finishing && !listening) {
         padSay('blocked')
-        return 'Walkie Talkie for Orca: still finishing the message.'
+        return say('cmd.finishing')
       }
-      let what: string | null = null
+      let what: 'discarded' | 'deleted' | 'stopped' | null = null
       if (listening) {
         setListening(false)
         if (mode === 'local') stt?.cancel()
@@ -395,32 +399,32 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
           if (dictate) await dictate().catch(() => false)
           c.clearDraft()
         }
-        what = 'recording discarded'
+        what = 'discarded'
       } else if (starting) {
         abortStart = true
-        what = 'recording discarded'
+        what = 'discarded'
       } else if (c.clearDraft()) {
-        what = 'message deleted'
+        what = 'deleted'
       } else if (c.state().speaking) {
         c.stop()
-        what = 'reading stopped'
+        what = 'stopped'
       }
       endIfIdle()
       if (!what) {
         padSay('blocked')
-        return 'Walkie Talkie for Orca: nothing to cancel.'
+        return say('cmd.nothingToCancel')
       }
       orca.log(`cancel: ${what}`)
-      orca.panels.post('cancelled', { what: what.startsWith('recording') ? 'discarded' : what.startsWith('message') ? 'deleted' : 'stopped' })
+      orca.panels.post('cancelled', { what })
       padSay('cancelled')
-      return `Walkie Talkie for Orca: ${what}.`
+      return `${say(what === 'discarded' ? 'cmd.discarded' : what === 'deleted' ? 'cmd.deleted' : 'cmd.stopped')}.`
     }
     orca.panels.handle('cancel', async () => {
       await cancel()
       return c.state()
     })
     orca.panels.handle('listening.get', () => (mode === 'local' ? { on: listening, local: true, phase: enginePhase } : { on: listening, phase: enginePhase }))
-    const once = (action: string, run: () => Promise<string>) => async () => (fresh(action) ? run() : 'Walkie Talkie for Orca: repeated press ignored.')
+    const once = (action: string, run: () => Promise<string>) => async () => (fresh(action) ? run() : say('cmd.repeated'))
     const detail = (state: WalkieState) => state.detail
 
     /** L1 / R1: a tick on the controller when the bot changed; nothing to switch to is "blocked". */
@@ -428,7 +432,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       const before = c.state().selected
       const after = (await step()).selected
       padSay(after && after !== before ? 'switched' : 'blocked')
-      return after ?? 'No bots'
+      return after ?? t(c.ui, 'panel.noBots')
     }
     /** One function per action, shared by Orca's commands and the F14-F19 keys. */
     const actions: Record<Exclude<HotkeyAction, 'open'>, () => Promise<string>> = {
@@ -440,7 +444,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       nextBot: once('nextBot', () => stepBot(() => c.nextBot()))
     }
     for (const [id, run] of Object.entries(actions)) orca.commands.register(id, run)
-    orca.commands.register('toggleAutoRead', async () => `Auto-read ${(await c.toggleAutoRead()).autoRead ? 'on' : 'off'}`)
+    orca.commands.register('toggleAutoRead', async () => t(c.ui, (await c.toggleAutoRead()).autoRead ? 'cmd.autoReadOn' : 'cmd.autoReadOff'))
 
     /**
      * One press of F14-F19 or of a DualSense button: acts only with Orca in front, and once even

@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { t } from '../../panel/i18n.ts'
 import { chunk, type Lang } from '../text.ts'
 import type { Speaker } from '../speaker.ts'
 import { synthesize as edgeSynthesize } from './edge.ts'
@@ -18,6 +19,8 @@ export type VoiceSettings = {
   rate: number
   /** 0-100. */
   volume: number
+  /** The language of the notices it raises; English when absent. */
+  ui?: Lang
 }
 
 export interface SpeechEngine {
@@ -226,7 +229,7 @@ export class Narrator {
               if (controller.signal.aborted) return false
               continue
             }
-            this.notice('edge', `Edge voices failed (${(error as Error).message}); using voices on this PC.`)
+            this.notice('edge', t(settings.ui ?? 'en', 'notice.edgeFailed', { error: (error as Error).message }))
           }
         }
       }
@@ -238,14 +241,14 @@ export class Narrator {
           return !controller.signal.aborted
         } catch (error) {
           if (controller.signal.aborted) return false
-          this.notice('local', `The local Spanish voice failed (${(error as Error).message}).`)
+          this.notice('local', t(settings.ui ?? 'en', 'notice.localVoiceFailed', { error: (error as Error).message }))
         }
       }
       try {
         await this.windows.speak(text, lang, settings, controller.signal)
       } catch (error) {
         if (!(error instanceof NoVoiceError)) throw error
-        this.notice('no-es', 'No hay una voz en español sin internet (instalá scripts/install-stt.ps1 o una voz de Windows): esa respuesta no se lee en voz alta.')
+        this.notice('no-es', t(settings.ui ?? 'en', 'notice.noSpanishVoice'))
         return false
       }
       return !controller.signal.aborted

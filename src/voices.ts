@@ -4,6 +4,7 @@
  * Spanish: the language of the text picks the half of the pair. Every bot starts with a voice
  * picked from its name; the panel lets the person change it.
  */
+import { t } from '../panel/i18n.ts'
 import type { Lang } from './text.ts'
 
 export type VoiceOption = {
@@ -55,5 +56,4 @@ export function edgeVoice(voiceId: string, lang: Lang): string {
 }
 
 /** What the bot says when its voice is tried out. */
-export const sampleFor = (bot: string, lang: Lang): string =>
-  lang === 'es' ? `Hola, soy ${bot}. Así voy a sonar.` : `Hi, I'm ${bot}. This is how I will sound.`
+export const sampleFor = (bot: string, lang: Lang): string => t(lang, 'say.sample', { bot })

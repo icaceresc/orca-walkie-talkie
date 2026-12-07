@@ -134,7 +134,7 @@ test('Cross from the panel names the question it shows: a different one is not a
 })
 
 test('a tap chooses another option; an unmarked question is never answered by Cross', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false, spokenHint: false }, storage: { locale: 'es-AR' } })
   const plain = ask({ decisions: [{ question: '¿Cuál dejo?', options: [{ label: 'Una', recommended: false }, { label: 'Otra', recommended: false }] }] })
   t.f.cli.asks.Orion = [plain]
   await t.core.start()
@@ -193,7 +193,7 @@ test('a failed send keeps the question; a failed read keeps the last one known',
 })
 
 test('a question with no chat is never answered (it would land in the wrong chat); a bot with no question has nothing to accept', async () => {
-  const t = setup({ settings: { autoRead: false } })
+  const t = setup({ settings: { autoRead: false }, storage: { locale: 'es-AR' } })
   t.f.cli.asks.Orion = [ask({ chatId: null })]
   await t.core.start()
   assert.equal(t.core.state().ask?.canAccept, false)
@@ -307,8 +307,8 @@ test('review 7: a question answered while the owner dictated is not announced af
   await t.core.dispose()
 })
 
-test('review 8: a text with no clear language is read in Spanish, never by the English voice', async () => {
-  const t = setup({ storage: { selected: 'Orion' } })
+test('review 8: a text with no clear language is read in the interface language (Spanish here), never by the other voice', async () => {
+  const t = setup({ storage: { selected: 'Orion', locale: 'es-419' } })
   await t.core.start()
   t.core.setDraft('Hola')
   await t.core.send()
@@ -350,7 +350,7 @@ test('each bot reads with its own voice; English text uses the paired English vo
 })
 
 test('the voice chosen in the panel is validated, remembered across restarts and tried out', async () => {
-  const t = setup()
+  const t = setup({ storage: { locale: 'es' } })
   await t.core.start()
   assert.equal(t.core.state().bots.find((b) => b.name === 'Orion')?.voice, defaultVoiceFor('Orion'))
   t.core.setVoice('Orion', 'en-US-AvaNeural') // an English voice is not an option

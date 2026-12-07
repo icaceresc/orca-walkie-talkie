@@ -3,9 +3,9 @@
  * splits it into pieces a speech engine accepts.
  */
 
-export type Lang = 'es' | 'en'
+import { t, type Lang } from '../panel/i18n.ts'
 
-const CODE_OMITTED: Record<Lang, string> = { es: 'Código omitido.', en: 'Code omitted.' }
+export type { Lang }
 
 /**
  * Plain, speakable text: Markdown syntax, URLs and emojis removed; links keep their text, inline
@@ -14,7 +14,7 @@ const CODE_OMITTED: Record<Lang, string> = { es: 'Código omitido.', en: 'Code o
 export function speakable(markdown: string, lang: Lang = detectLang(markdown)): string {
   let text = markdown.replace(/\r\n?/g, '\n')
   // Fenced code blocks (``` or ~~~), closed or running to the end.
-  text = text.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, `\n${CODE_OMITTED[lang]}\n`)
+  text = text.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, `\n${t(lang, 'say.codeOmitted')}\n`)
   // HTML tags and comments.
   text = text.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<\/?[a-zA-Z][^>\n]*>/g, ' ')
   // Images: keep the alt text. Links: keep the label. Reference definitions go.

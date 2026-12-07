@@ -430,7 +430,7 @@ test('Local Talk: an empty recording says so and Send with nothing to send says 
   await new Promise((r) => setTimeout(r, 310))
   await worker.command('talk')
   assert.equal(t.sends(), 0)
-  assert.match(((await worker.request('state.get')) as WalkieState).notice ?? '', /No hay nada para enviar|No escuché nada/)
+  assert.match(((await worker.request('state.get')) as WalkieState).notice ?? '', /Nothing to send|I heard nothing/)
   await worker.deactivate()
 })
 
@@ -853,4 +853,31 @@ test('0.5.1 pad: the vibration strength setting reaches the controller (default 
     assert.ok(seen.every((g) => g === gain), `${setting ?? 'unset'}: ${seen.join(',')}`)
     await worker.deactivate()
   }
+})
+
+test('1.0.2 language: the panel reports Orca\'s language; the status bar, the command answers and the state follow it, and the setting forces one', async () => {
+  const t = setup()
+  const worker = await mountWorker(t.main, { host: t.host })
+  let state = (await worker.request('state.get')) as WalkieState
+  assert.equal(state.lang, 'en', 'English until a panel reports Orca\'s language')
+  state = (await worker.request('ui.locale', { locale: 'es-AR' })) as WalkieState
+  assert.equal(state.lang, 'es')
+  assert.equal(t.host.data().storage.locale, 'es-AR')
+  const bar = t.host.callsOf('statusBar.update').at(-1) as { text: string; tooltip: string }
+  assert.match(bar.tooltip, /^Walkie Talkie for Orca: .*Tocá para hablar\.$/)
+  await worker.request('draft.set', { text: 'Hola', revision: 1 })
+  await worker.request('send', { text: 'Hola', revision: 1 })
+  const waiting = t.host.callsOf('statusBar.update').at(-1) as { text: string }
+  assert.equal(waiting.text, 'Orion · esperando')
+  assert.equal(await worker.command('toggleAutoRead'), 'Lectura automática desactivada')
+  assert.match(String(await worker.command('cancel')), /^Walkie Talkie for Orca: (nada|no hay)/i)
+  await worker.deactivate()
+
+  // The forced language wins over Orca's.
+  const forced = setup()
+  const w2 = await mountWorker(forced.main, { host: mockHost({ settings: { volume: 15, language: 'en' } }) })
+  const s2 = (await w2.request('ui.locale', { locale: 'es-AR' })) as WalkieState
+  assert.equal(s2.lang, 'en')
+  assert.equal(await w2.command('toggleAutoRead'), 'Auto-read off')
+  await w2.deactivate()
 })

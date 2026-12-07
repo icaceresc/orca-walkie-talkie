@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2
+
+The interface is bilingual: English and Spanish.
+
+- The panel, its buttons and help, the status bar, the plugin's messages and what it says by itself
+  (voice samples, "no answer yet") follow Orca's language; a new setting, **Interface language**,
+  forces one.
+- Command titles and the settings page stay in English (Orca does not translate a plugin's manifest).
+- Reasons of an error that come from Orca or Windows are shown as they arrive.
+
 ## 1.0.1
 
 Renamed to Walkie Talkie for Orca (the catalog reserves display names that start with "Orca"); the

@@ -1,4 +1,4 @@
-// Focus mode's look and sound: bot colors and initials, Spanish status lines, short Web Audio
+// Focus mode's look and sound: bot colors and initials, short Web Audio
 // chimes and a microphone level meter (only if Orca lets the panel open the microphone; the
 // rings pulse on their own otherwise).
 import type { WalkieState } from '../src/protocol.ts'
@@ -46,26 +46,6 @@ export function hueFor(name: string): number {
 export function initialOf(name: string): string {
   const first = Array.from(name.trim())[0] ?? '·'
   return first.toLocaleUpperCase('es')
-}
-
-/** One short plain Spanish line for what the selected bot is doing. */
-export function spanishStatus(s: WalkieState, listening: boolean): string {
-  const bot = s.selected
-  if (listening) return 'Escuchando… hablá ahora'
-  if (!bot) return s.bots.length ? 'Elegí un bot con L1 / R1' : 'Creá un bot en Orca'
-  switch (s.status) {
-    case 'sending':
-      return `Enviando a ${bot}`
-    case 'waiting':
-      return `${bot} está pensando`
-    case 'speaking':
-      return `${bot} está hablando · △ calla`
-    case 'error':
-      return `Algo salió mal: ${s.detail}`
-    default:
-      if (s.ask) return `${bot} espera tu decisión`
-      return s.answer ? 'Listo · □ hablar · △ escuchar' : 'Listo · □ para hablar'
-  }
 }
 
 export type Chime = 'open' | 'listen' | 'sent' | 'answer' | 'switch' | 'cancel'

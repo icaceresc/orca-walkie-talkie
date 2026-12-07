@@ -3,6 +3,7 @@
 // state and two flags the panel keeps, so the screen, the buttons' labels and the tests agree.
 // No DOM, no Orca: plain functions.
 import type { WalkieState } from '../src/protocol.ts'
+import { t, type Lang } from './i18n.ts'
 
 export type Phase = 'idle' | 'loading' | 'listening' | 'transcribing' | 'sending' | 'thinking' | 'speaking' | 'asking' | 'error'
 
@@ -88,71 +89,93 @@ export type GuideInput = {
  * What each of the four buttons does in this phase, in the words the panel shows. Square is a
  * toggle (one tap starts, the next tap sends), never a hold or a double tap.
  */
-export function guideFor(i: GuideInput): Guide {
-  const guide = phaseGuide(i)
+export function guideFor(i: GuideInput, lang: Lang): Guide {
+  const guide = phaseGuide(i, lang)
+  const silence = t(lang, 'verb.silence')
   // Another bot's answer is being read while this phase has nothing of its own for Triangle and Circle.
   if (i.speaking && i.phase !== 'listening' && !['loading', 'transcribing', 'sending'].includes(i.phase)) {
-    if (!guide.listen) guide.listen = 'Callar'
-    if (!guide.cancel) guide.cancel = 'Callar'
-    if (guide.listen === 'Escuchar') guide.listen = 'Callar'
+    if (!guide.listen) guide.listen = silence
+    if (!guide.cancel) guide.cancel = silence
+    if (guide.listen === t(lang, 'verb.listen')) guide.listen = silence
   }
   return guide
 }
 
-function phaseGuide(i: GuideInput): Guide {
+function phaseGuide(i: GuideInput, lang: Lang): Guide {
+  const v = (key: 'send' | 'keepText' | 'discard' | 'talk' | 'listen' | 'silence' | 'delete' | 'answer' | 'accept' | 'continue') => t(lang, `verb.${key}`)
   switch (i.phase) {
     case 'listening':
-      return { talk: 'Enviar', send: 'Enviar', listen: 'Dejar texto', cancel: 'Descartar' }
+      return { talk: v('send'), send: v('send'), listen: v('keepText'), cancel: v('discard') }
     case 'loading':
     case 'transcribing':
       return { talk: null, send: null, listen: null, cancel: null }
     case 'sending':
       return { talk: null, send: null, listen: null, cancel: null }
     case 'thinking':
-      return { talk: 'Hablar', send: i.hasText ? 'Enviar' : null, listen: i.hasAnswer ? 'Escuchar' : null, cancel: i.hasText ? 'Borrar' : null }
+      return { talk: v('talk'), send: i.hasText ? v('send') : null, listen: i.hasAnswer ? v('listen') : null, cancel: i.hasText ? v('delete') : null }
     case 'speaking':
-      return { talk: 'Hablar', send: i.hasText ? 'Enviar' : null, listen: 'Callar', cancel: i.hasText ? 'Borrar' : 'Callar' }
+      return { talk: v('talk'), send: i.hasText ? v('send') : null, listen: v('silence'), cancel: i.hasText ? v('delete') : v('silence') }
     case 'asking':
       return {
-        talk: 'Responder',
-        send: i.hasText ? 'Enviar' : i.canAccept ? 'Aceptar ★' : null,
-        listen: i.hasAnswer ? 'Escuchar' : null,
-        cancel: i.hasText ? 'Borrar' : null
+        talk: v('answer'),
+        send: i.hasText ? v('send') : i.canAccept ? v('accept') : null,
+        listen: i.hasAnswer ? v('listen') : null,
+        cancel: i.hasText ? v('delete') : null
       }
     case 'error':
     case 'idle':
     default:
       return {
-        talk: i.hasText ? 'Seguir' : 'Hablar',
-        send: i.hasText ? 'Enviar' : null,
-        listen: i.hasAnswer ? 'Escuchar' : null,
-        cancel: i.hasText ? 'Borrar' : null
+        talk: i.hasText ? v('continue') : v('talk'),
+        send: i.hasText ? v('send') : null,
+        listen: i.hasAnswer ? v('listen') : null,
+        cancel: i.hasText ? v('delete') : null
       }
   }
 }
 
 /** One short line under the status: the two actions that matter most in this phase. */
-export function hintFor(i: GuideInput): string {
+export function hintFor(i: GuideInput, lang: Lang): string {
   switch (i.phase) {
     case 'listening':
-      return '□ envía · ○ descarta · △ deja el texto'
+      return t(lang, 'hint.listening')
     case 'loading':
-      return 'La primera vez tarda unos segundos'
+      return t(lang, 'hint.loading')
     case 'transcribing':
-      return 'Pasando tu voz a texto'
+      return t(lang, 'hint.transcribing')
     case 'sending':
-      return 'Enviando tu mensaje'
+      return t(lang, 'hint.sending')
     case 'thinking':
-      return '□ hablar de nuevo'
+      return t(lang, 'hint.thinking')
     case 'speaking':
-      return i.hasText ? '△ calla · ○ borra el texto · □ hablar' : '△ o ○ callan · □ hablar'
+      return t(lang, i.hasText ? 'hint.speakingText' : 'hint.speaking')
     case 'asking':
-      if (i.hasText) return '✕ envía · □ sigue · ○ borra'
-      return i.canAccept ? '✕ acepta ★ · □ respondé hablando' : '□ respondé hablando'
+      if (i.hasText) return t(lang, 'hint.askingText')
+      return t(lang, i.canAccept ? 'hint.askingAccept' : 'hint.asking')
     case 'error':
-      return '□ probá de nuevo'
+      return t(lang, 'hint.error')
     default:
-      if (i.hasText) return '✕ envía · □ sigue · ○ borra'
-      return i.hasAnswer ? '□ hablar · △ escuchar' : '□ para hablar'
+      if (i.hasText) return t(lang, 'hint.idleText')
+      return t(lang, i.hasAnswer ? 'hint.idleAnswer' : 'hint.idle')
+  }
+}
+
+/** One short plain line for what the selected bot is doing. */
+export function statusLine(s: WalkieState, listening: boolean, lang: Lang): string {
+  const bot = s.selected
+  if (listening) return t(lang, 'status.listening')
+  if (!bot) return t(lang, s.bots.length ? 'status.pickWithL1R1' : 'status.createBot')
+  switch (s.status) {
+    case 'sending':
+      return t(lang, 'status.sending', { bot })
+    case 'waiting':
+      return t(lang, 'status.thinking', { bot })
+    case 'speaking':
+      return t(lang, 'status.speaking', { bot })
+    case 'error':
+      return t(lang, 'status.error', { detail: s.detail })
+    default:
+      if (s.ask) return t(lang, 'status.asking', { bot })
+      return t(lang, s.answer ? 'status.readyAnswer' : 'status.ready')
   }
 }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -12,9 +12,9 @@
       <div class="vignette"></div>
     </div>
     <main id="app" aria-busy="true" data-status="idle" data-phase="idle" data-listening="false" data-asking="false">
-      <section class="stage" aria-label="Bot">
+      <section class="stage" aria-label="Bot" data-i18n-aria="panel.bot">
         <div class="carousel">
-          <button id="prev" class="peek" type="button" aria-label="Bot anterior" title="Bot anterior (L1 / F14)">
+          <button id="prev" class="peek" type="button" aria-label="Previous bot" title="Previous bot (L1 / F14)" data-i18n-aria="panel.prev" data-i18n-title="panel.prevTitle">
             <span class="peek-slot">
               <span class="medal small" id="prev-medal"></span>
               <span class="peek-pip" aria-hidden="true"></span>
@@ -25,10 +25,10 @@
             <div class="halo" aria-hidden="true"></div>
             <div class="rings" aria-hidden="true"><i></i><i></i><i></i></div>
             <div class="medal big" id="medal"><span id="initial">·</span></div>
-            <span class="ask-badge" aria-hidden="true" title="Pregunta pendiente">★</span>
+            <span class="ask-badge" aria-hidden="true" title="Pending question" data-i18n-title="panel.pendingQuestion">★</span>
             <span class="transcribe-badge" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
           </div>
-          <button id="next" class="peek" type="button" aria-label="Bot siguiente" title="Bot siguiente (R1 / F15)">
+          <button id="next" class="peek" type="button" aria-label="Next bot" title="Next bot (R1 / F15)" data-i18n-aria="panel.next" data-i18n-title="panel.nextTitle">
             <span class="peek-slot">
               <span class="medal small" id="next-medal"></span>
               <span class="peek-pip" aria-hidden="true"></span>
@@ -38,18 +38,18 @@
         </div>
 
         <div class="identity">
-          <h1 id="name">Cargando…</h1>
+          <h1 id="name" data-i18n="panel.loading">Loading…</h1>
           <p id="specialty" class="muted"></p>
           <div class="meta-row">
             <p id="count" class="muted small"></p>
-            <label class="voice" title="La voz con la que lee a este bot">
+            <label class="voice" title="The voice that reads this bot" data-i18n-title="panel.voiceTitle">
               <span class="glyph voice-glyph" aria-hidden="true">
                 <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
                   <path d="M2.5 9.5v-3M6 12V4M9.5 10.5v-5M13 9v-2" />
                 </svg>
               </span>
-              <span class="visually-hidden">Voz del bot</span>
-              <select id="voice" aria-label="Voz del bot"></select>
+              <span class="visually-hidden" data-i18n="panel.voice">Bot voice</span>
+              <select id="voice" aria-label="Bot voice" data-i18n-aria="panel.voice"></select>
               <span class="voice-chevron" aria-hidden="true">
                 <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M3 4.5L6 7.5L9 4.5" />
@@ -60,11 +60,11 @@
         </div>
       </section>
 
-      <ol class="steps" id="steps" aria-label="Pasos de la conversación">
-        <li data-step="listening" data-state="todo"><span class="step-chip"><i aria-hidden="true"></i><span>Escuchando</span></span></li>
-        <li data-step="transcribing" data-state="todo"><span class="step-chip"><i aria-hidden="true"></i><span>Transcribiendo</span></span></li>
-        <li data-step="thinking" data-state="todo"><span class="step-chip"><i aria-hidden="true"></i><span>Pensando</span></span></li>
-        <li data-step="speaking" data-state="todo"><span class="step-chip"><i aria-hidden="true"></i><span>Hablando</span></span></li>
+      <ol class="steps" id="steps" aria-label="Steps of the conversation" data-i18n-aria="panel.steps">
+        <li data-step="listening" data-state="todo"><span class="step-chip"><i aria-hidden="true"></i><span data-i18n="panel.stepListening">Listening</span></span></li>
+        <li data-step="transcribing" data-state="todo"><span class="step-chip"><i aria-hidden="true"></i><span data-i18n="panel.stepTranscribing">Transcribing</span></span></li>
+        <li data-step="thinking" data-state="todo"><span class="step-chip"><i aria-hidden="true"></i><span data-i18n="panel.stepThinking">Thinking</span></span></li>
+        <li data-step="speaking" data-state="todo"><span class="step-chip"><i aria-hidden="true"></i><span data-i18n="panel.stepSpeaking">Speaking</span></span></li>
       </ol>
 
       <div class="status-wrap">
@@ -72,56 +72,56 @@
         <p id="status-hint" class="status-hint"></p>
       </div>
 
-      <section id="ask" class="ask" aria-label="Pregunta del bot" hidden>
+      <section id="ask" class="ask" aria-label="Bot question" data-i18n-aria="panel.question" hidden>
         <p class="ask-title">
           <span class="ask-beacon" aria-hidden="true">★</span>
-          <span><strong id="ask-bot"></strong> necesita tu decisión</span>
+          <span><strong id="ask-bot"></strong><span data-i18n="panel.needsYou"> needs your decision</span></span>
         </p>
         <p id="ask-context" class="ask-context muted"></p>
         <div id="ask-decisions"></div>
         <p id="ask-hint" class="ask-hint"></p>
       </section>
 
-      <section class="reply" aria-label="Respuesta">
-        <div id="answer" class="answer" tabindex="0" aria-label="Última respuesta"></div>
+      <section class="reply" aria-label="Answer" data-i18n-aria="panel.reply">
+        <div id="answer" class="answer" tabindex="0" aria-label="Latest answer" data-i18n-aria="panel.lastAnswer"></div>
       </section>
 
-      <section class="compose" aria-label="Mensaje">
-        <label for="draft" class="visually-hidden">Mensaje para el bot</label>
-        <textarea id="draft" rows="2" placeholder="□ Hablar: lo que digas aparece acá" spellcheck="true"></textarea>
+      <section class="compose" aria-label="Message" data-i18n-aria="panel.message">
+        <label for="draft" class="visually-hidden" data-i18n="panel.messageFor">Message for the bot</label>
+        <textarea id="draft" rows="2" placeholder="□ Talk: what you say appears here" data-i18n-placeholder="panel.placeholder" spellcheck="true"></textarea>
       </section>
 
       <p id="notice" class="notice" hidden>
         <span id="notice-text"></span>
-        <button id="notice-close" type="button" class="link">Cerrar aviso</button>
+        <button id="notice-close" type="button" class="link" data-i18n="panel.dismiss">Dismiss</button>
       </p>
 
-      <nav class="pad" aria-label="Botones">
-        <button id="talk" type="button" title="Hablar (□ / F16)">
+      <nav class="pad" aria-label="Buttons" data-i18n-aria="panel.buttons">
+        <button id="talk" type="button" title="Talk (□ / F16)" data-i18n-title="panel.talkTitle">
           <span class="glyph square" aria-hidden="true">
             <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="3.5" y="3.5" width="9" height="9" rx="1.4" />
             </svg>
           </span>
-          <span id="talk-label">Hablar</span>
+          <span id="talk-label">Talk</span>
         </button>
-        <button id="send" type="button" title="Enviar (✕ / F17); si el bot hizo una pregunta, acepta la opción marcada">
+        <button id="send" type="button" title="Send (✕ / F17); if the bot asked a question, accepts the marked option" data-i18n-title="panel.sendTitle">
           <span class="glyph cross" aria-hidden="true">
             <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
               <path d="M4 4l8 8M12 4l-8 8" />
             </svg>
           </span>
-          <span id="send-label">Enviar</span>
+          <span id="send-label">Send</span>
         </button>
-        <button id="listen" type="button" title="Escuchar otra vez (△ / F18)">
+        <button id="listen" type="button" title="Listen again (△ / F18)" data-i18n-title="panel.listenTitle">
           <span class="glyph triangle" aria-hidden="true">
             <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
               <polygon points="8,3 13.4,12.4 2.6,12.4" />
             </svg>
           </span>
-          <span id="listen-label">Escuchar</span>
+          <span id="listen-label">Listen</span>
         </button>
-        <button id="cancel" type="button" title="Descartar, borrar o callar, según lo que haya (○ / F19). Esc calla la lectura">
+        <button id="cancel" type="button" title="Discard, delete or silence, depending on what there is (○ / F19). Esc silences the reading" data-i18n-title="panel.cancelTitle">
           <span class="glyph circle" aria-hidden="true">
             <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="8" cy="8" r="4.6" />
@@ -132,7 +132,7 @@
       </nav>
 
       <footer class="hints">
-        <span><span class="glyph shoulder mini">L1</span><span class="glyph shoulder mini">R1</span> cambiar</span>
+        <span><span class="glyph shoulder mini">L1</span><span class="glyph shoulder mini">R1</span> <span data-i18n="panel.hintSwitch">switch</span></span>
         <span id="hint-circle">
           <span class="glyph circle mini" aria-hidden="true">
             <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -147,9 +147,9 @@
               <rect x="2.2" y="4" width="11.6" height="8" rx="1.8" />
             </svg>
           </span>
-          cerrar
+          <span data-i18n="panel.hintClose">close</span>
         </span>
-        <label class="toggle"><input id="autoread" type="checkbox" /><span>leer en voz alta</span></label>
+        <label class="toggle"><input id="autoread" type="checkbox" /><span data-i18n="panel.autoRead">read aloud</span></label>
       </footer>
     </main>
     <script type="module" src="./panel.ts"></script>

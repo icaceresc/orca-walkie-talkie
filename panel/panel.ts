@@ -4,10 +4,25 @@
 // to the worker through `orca.plugin.request`; no network.
 import type { WalkieState, SendOutcome } from '../src/protocol.ts'
 import { actionFor, type PanelAction } from './keys.ts'
-import { chime, hueFor, hueOfHex, initialOf, MicMeter, scalePicture, spanishStatus } from './look.ts'
-import { guideFor, hintFor, phaseOf, STEPS, stepStates, type EnginePhase, type Phase } from './phase.ts'
+import { chime, hueFor, hueOfHex, initialOf, MicMeter, scalePicture } from './look.ts'
+import { langOfLocale, t, voiceLabel, type Lang, type MessageKey } from './i18n.ts'
+import { guideFor, hintFor, phaseOf, STEPS, statusLine, stepStates, type EnginePhase, type Phase } from './phase.ts'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+
+/** The interface language: the worker's (Orca's, or the one the setting forces); until it speaks, Orca's own. */
+let lang: Lang = langOfLocale(orca.locale)
+let paintedLang: Lang | null = null
+/** The panel's fixed text: every element marked data-i18n*, in `lang`. */
+function paintStatic(): void {
+  if (paintedLang === lang) return
+  paintedLang = lang
+  document.documentElement.lang = lang
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-i18n]'))) el.textContent = t(lang, el.dataset.i18n as MessageKey)
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-i18n-title]'))) el.title = t(lang, el.dataset.i18nTitle as MessageKey)
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-i18n-aria]'))) el.setAttribute('aria-label', t(lang, el.dataset.i18nAria as MessageKey))
+  for (const el of Array.from(document.querySelectorAll<HTMLTextAreaElement>('[data-i18n-placeholder]'))) el.placeholder = t(lang, el.dataset.i18nPlaceholder as MessageKey)
+}
 
 const app = $('app')
 const nameEl = $('name')
@@ -110,12 +125,12 @@ function updateGuide(): void {
     speaking: Boolean(state?.speaking),
     canAccept: Boolean(state?.ask?.canAccept)
   }
-  const guide = guideFor(input)
+  const guide = guideFor(input, lang)
   const accepting = Boolean(state?.ask && !input.hasText && !listening)
   buttons.send.dataset.accept = accepting ? 'true' : 'false'
-  talkLabel.textContent = guide.talk ?? 'Hablar'
-  sendLabel.textContent = guide.send ?? 'Enviar'
-  listenLabel.textContent = guide.listen ?? 'Escuchar'
+  talkLabel.textContent = guide.talk ?? t(lang, 'verb.talk')
+  sendLabel.textContent = guide.send ?? t(lang, 'verb.send')
+  listenLabel.textContent = guide.listen ?? t(lang, 'verb.listen')
   // The Circle button names the one thing it does now; with nothing to do it says nothing and is off.
   cancelLabel.textContent = guide.cancel ?? ''
   hintCircleText.textContent = guide.cancel ? guide.cancel.toLowerCase() : ''
@@ -130,7 +145,7 @@ function updateGuide(): void {
   buttons.cancel.dataset.idle = guide.cancel ? 'false' : 'true'
   const states = stepStates(phase)
   for (const step of STEPS) stepEls[step].dataset.state = states[step]
-  setHint(hintFor(input))
+  setHint(hintFor(input, lang))
 }
 
 const GLYPH_CLASS: Record<string, string> = { '□': 'square', '✕': 'cross', '△': 'triangle', '○': 'circle', '★': 'star' }
@@ -159,6 +174,8 @@ function render(next: WalkieState): void {
   const bot = index >= 0 ? bots[index] : null
   const previous = state
   state = next
+  if (next.lang && next.lang !== lang) lang = next.lang
+  paintStatic()
   const prevIndex = previous ? previous.bots.findIndex((b) => b.name === previous.selected) : -1
   if (previous && bot && previous.selected !== next.selected && prevIndex >= 0) {
     const forward = index === (prevIndex + 1) % bots.length
@@ -196,10 +213,10 @@ function render(next: WalkieState): void {
   document.documentElement.style.setProperty('--hue', String(bot ? hueOf(bot.name) : 220))
   renderVoice(next, bot?.name ?? null)
   renderAsk(next, bot?.name ?? null)
-  nameEl.textContent = bot ? bot.name : bots.length ? 'Elegí un bot' : 'No hay bots'
+  nameEl.textContent = bot ? bot.name : t(lang, bots.length ? 'panel.pickBot' : 'panel.noBots')
   specialtyEl.textContent = bot ? bot.specialty : ''
   specialtyEl.title = bot ? bot.specialty : ''
-  countEl.textContent = bot ? `${index + 1} / ${bots.length}${bot.paused ? ' · pausa' : ''}` : ''
+  countEl.textContent = bot ? `${index + 1} / ${bots.length}${bot.paused ? ` · ${t(lang, 'panel.paused')}` : ''}` : ''
   const canCycle = bots.filter((b) => !b.paused).length > 1
   buttons.prev.disabled = !canCycle
   buttons.next.disabled = !canCycle
@@ -240,7 +257,7 @@ function render(next: WalkieState): void {
     }
     lastAnswerAt = next.answer.at
   }
-  answerEl.dataset.empty = bot ? `La respuesta de ${bot.name} va a aparecer acá.` : ''
+  answerEl.dataset.empty = bot ? t(lang, 'panel.answerHere', { bot: bot.name }) : ''
   // Stop applies to anything being read: another bot's answer or a bot name too.
   updateCancel()
   autoRead.checked = next.autoRead
@@ -249,14 +266,17 @@ function render(next: WalkieState): void {
   if (next.focus && next.focus.at !== lastFocusAt) takeFocus(next.focus.at)
 }
 
+/** The language the voice picker's labels are in now. */
+let voiceShown: Lang | null = null
 /** The voice picker: the voices to choose from, the selected bot's one marked. */
 function renderVoice(s: WalkieState, bot: string | null): void {
-  if (voiceSelect.options.length !== s.voiceOptions.length) {
+  if (voiceSelect.options.length !== s.voiceOptions.length || voiceShown !== lang) {
+    voiceShown = lang
     voiceSelect.replaceChildren(
       ...s.voiceOptions.map((v) => {
         const option = document.createElement('option')
         option.value = v.id
-        option.textContent = `${v.label} · ${v.gender === 'f' ? 'mujer' : 'hombre'}`
+        option.textContent = `${voiceLabel(v.label, lang)} · ${t(lang, v.gender === 'f' ? 'panel.female' : 'panel.male')}`
         return option
       })
     )
@@ -275,7 +295,7 @@ function renderAsk(s: WalkieState, bot: string | null): void {
     askShown = ''
     return
   }
-  const signature = JSON.stringify([bot, ask.eventId, ask.decisions])
+  const signature = JSON.stringify([bot, ask.eventId, ask.decisions, lang])
   if (signature === askShown) return
   if (!askShown || !askShown.includes(ask.eventId)) chime('answer')
   askShown = signature
@@ -306,7 +326,7 @@ function renderAsk(s: WalkieState, bot: string | null): void {
         } else {
           b.textContent = o.label
         }
-        b.title = o.recommended ? 'Opción marcada por el bot' : 'Elegir esta opción'
+        b.title = t(lang, o.recommended ? 'panel.optionMarked' : 'panel.optionChoose')
         b.addEventListener('click', () => void call('ask.choose', { index, label: o.label, eventId: ask.eventId }))
         row.append(b)
       }
@@ -315,14 +335,14 @@ function renderAsk(s: WalkieState, bot: string | null): void {
     })
   )
   askHint.innerHTML = ask.canAccept
-    ? `<span class="ask-hint-item accept">${GLYPH_CROSS} acepta ★</span><span class="ask-hint-item">${GLYPH_SQUARE} respondé hablando</span>`
-    : `<span class="ask-hint-item">${GLYPH_SQUARE} respondé hablando, o tocá una opción</span>`
+    ? `<span class="ask-hint-item accept">${GLYPH_CROSS} ${t(lang, 'panel.askAccept')}</span><span class="ask-hint-item">${GLYPH_SQUARE} ${t(lang, 'panel.askSpeak')}</span>`
+    : `<span class="ask-hint-item">${GLYPH_SQUARE} ${t(lang, 'panel.askSpeakOrTap')}</span>`
 }
 
-/** The status line: a local hint, else what the bot is doing, in Spanish. */
+/** The status line: a local hint, else what the bot is doing. */
 function showStatus(): void {
   const s = state
-  const line = hint ?? phaseHint ?? (s ? spanishStatus(s, listening) : '')
+  const line = hint ?? phaseHint ?? (s ? statusLine(s, listening, lang) : '')
   statusEl.textContent = line
   statusEl.title = line
   const busy = !hint && !phaseHint && !!s && (s.status === 'sending' || s.status === 'waiting')
@@ -347,7 +367,7 @@ async function call<T = WalkieState>(name: string, input?: unknown): Promise<T |
     return answer
   } catch (error) {
     statusEl.dataset.status = 'error'
-    statusEl.textContent = `No se pudo: ${(error as Error).message}`
+    statusEl.textContent = t(lang, 'panel.failed', { error: (error as Error).message })
     statusEl.title = statusEl.textContent
     return null
   }
@@ -371,7 +391,7 @@ function takeFocus(at = 0): void {
   box.setSelectionRange(box.value.length, box.value.length)
   const focused = document.hasFocus() && document.activeElement === box
   if (at) void call('focus.done', { focused })
-  hint = focused ? null : 'Orca no está al frente: tocá el mensaje y presioná Win+H.'
+  hint = focused ? null : t(lang, 'panel.notInFront')
   showStatus()
 }
 
@@ -426,7 +446,7 @@ function setPhase(reported: string): void {
   clearTimeout(phaseGuard)
   if (reported === 'loading' || reported === 'transcribing') phaseGuard = setTimeout(() => setPhase('idle'), 120_000)
   enginePhase = reported === 'loading' ? 'loading' : reported === 'transcribing' ? 'transcribing' : 'idle'
-  phaseHint = reported === 'loading' ? 'Cargando modelo de voz…' : reported === 'transcribing' ? 'Transcribiendo…' : null
+  phaseHint = reported === 'loading' ? t(lang, 'panel.loadingModel') : reported === 'transcribing' ? t(lang, 'panel.transcribing') : null
   updateGuide()
   showStatus()
 }
@@ -440,7 +460,7 @@ async function run(action: PanelAction): Promise<void> {
       {
         const r = await call<{ result: string; listening: boolean }>('talk')
         if (r && !r.listening && !listening && /not in front|could not take focus|press Win\+H/.test(r.result)) {
-          hint = 'No pude activar el dictado: presioná Win+H y hablá.'
+          hint = t(lang, 'panel.noDictation')
           showStatus()
         }
       }
@@ -459,14 +479,14 @@ async function run(action: PanelAction): Promise<void> {
           await call('ask.accept', { eventId: state.ask.eventId })
           return
         }
-        hint = 'No hay nada para enviar: □ y hablá primero.'
+        hint = t(lang, 'panel.nothingToSend')
         showStatus()
         return
       }
       syncDraft()
       const result = await call<{ outcome: SendOutcome; state: WalkieState }>('send', { text, revision })
       if (result?.outcome === 'busy' || result?.outcome === 'already') {
-        hint = result.outcome === 'busy' ? 'Todavía enviando…' : 'Ya se envió.'
+        hint = t(lang, result.outcome === 'busy' ? 'panel.stillSending' : 'panel.alreadySent')
         showStatus()
       }
       // Sent (by this press or the shortcut of the same one): clear only what was sent; text typed
@@ -549,10 +569,10 @@ orca.plugin.on('partial', (payload) => {
   box.scrollTop = box.scrollHeight
   updateGuide()
 })
-const DONE_WORD = { discarded: 'Descartado.', deleted: 'Borrado.', stopped: 'Callado.' } as const
+const DONE_WORD = { discarded: 'panel.discarded', deleted: 'panel.deleted', stopped: 'panel.stopped' } as const
 orca.plugin.on('cancelled', (payload) => {
   chime('cancel')
-  const said = DONE_WORD[(payload as { what?: keyof typeof DONE_WORD }).what ?? 'discarded'] ?? 'Listo.'
+  const said = t(lang, DONE_WORD[(payload as { what?: keyof typeof DONE_WORD }).what ?? 'discarded'] ?? 'panel.done')
   hint = said
   showStatus()
   setTimeout(() => {
@@ -571,7 +591,10 @@ orca.plugin.on('focus', (payload) => {
   }
 })
 
+paintStatic()
 void (async () => {
+  // Tell the worker Orca's language (it keeps it for the status bar and its messages), then ask for the state.
+  await call('ui.locale', { locale: orca.locale ?? '' })
   const first = await call('state.get')
   const on = await call<{ on: boolean; local?: boolean; phase?: string }>('listening.get')
   if (on) {

@@ -18,6 +18,7 @@
  * - After dispose nothing new starts and nothing is written; dispose waits (bounded) for a
  *   consuming check already under way to be journaled.
  */
+import { t, type Lang } from '../panel/i18n.ts'
 import type { Mail } from './bots.ts'
 
 export type MailboxCli = {
@@ -83,6 +84,8 @@ export type MailboxDeps = {
   log?: (message: string) => void
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => Timer
+  /** The interface language for the reasons it reports; English when absent. */
+  lang?: () => Lang
   /** Waits between retries; tests pass an instant one. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
 }
@@ -118,8 +121,8 @@ const capMail = (m: Mail): Mail => (m.text.length > MAX_TEXT ? { ...m, text: m.t
 
 export class ShuttingDown extends Error {
   code = 'shutting_down'
-  constructor() {
-    super('Walkie Talkie for Orca is restarting; try again')
+  constructor(lang: Lang = 'en') {
+    super(t(lang, 'err.restarting'))
   }
 }
 
@@ -132,6 +135,7 @@ export class Mailbox {
   private readonly now: () => number
   private readonly setTimer: (fn: () => void, ms: number) => Timer
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
+  private readonly lang: () => Lang
   private lifecycle: Promise<unknown> = Promise.resolve()
   private commits: Promise<unknown> = Promise.resolve()
   private readonly closingNow = new Set<string>()
@@ -160,6 +164,7 @@ export class Mailbox {
     this.now = deps.now ?? Date.now
     this.setTimer = deps.setTimer ?? realTimer
     this.sleep = deps.sleep ?? sleep
+    this.lang = deps.lang ?? (() => 'en')
   }
 
   // ------------------------------------------------------------------ reading
@@ -253,7 +258,7 @@ export class Mailbox {
     for (const handle of this.j.closing) void this.closeHandle(handle)
     if (this.j.handle && Object.keys(this.j.pending).length) this.ensureWaiting()
     else if (this.j.handle || Object.keys(this.j.pending).length) {
-      await this.expire(Object.keys(this.j.pending), 'The reply mailbox was lost while waiting.')
+      await this.expire(Object.keys(this.j.pending), t(this.lang(), 'err.mailboxLost'))
       await this.lock(() => this.retire())
     }
     return true
@@ -288,12 +293,12 @@ export class Mailbox {
   /** Under the lock: the open mailbox, opened (and journaled) first if needed. */
   private async open(): Promise<string> {
     if (this.j.handle) return this.j.handle
-    if (this.stopping) throw new ShuttingDown()
+    if (this.stopping) throw new ShuttingDown(this.lang())
     const handle = await this.cli.createMailbox()
     if (this.dead) {
       // Shut down meanwhile: nothing records this terminal, so close it now.
       void this.cli.closeMailbox(handle).catch(() => {})
-      throw new ShuttingDown()
+      throw new ShuttingDown(this.lang())
     }
     await this.commit((j) => void (j.handle = handle), true)
     this.log(`mailbox opened: ${handle}`)
@@ -354,7 +359,7 @@ export class Mailbox {
    * memory (and is written with the next commit) and the answer is still awaited.
    */
   async ask(request: { bot: string; subject: string; body: string; chatMode: ChatMode; chatId: string | null }): Promise<string> {
-    if (this.stopping) throw new ShuttingDown()
+    if (this.stopping) throw new ShuttingDown(this.lang())
     const run = this.askTracked(request)
     this.asks.add(run)
     try {
@@ -375,7 +380,7 @@ export class Mailbox {
     try {
       for (let attempt = 1; ; attempt++) {
         const from = await this.lock(() => this.open())
-        if (this.stopping) throw new ShuttingDown()
+        if (this.stopping) throw new ShuttingDown(this.lang())
         let messageId: string
         try {
           messageId = await this.cli.send({
@@ -390,7 +395,7 @@ export class Mailbox {
           if (attempt === 1 && !this.stopping && (code === 'no_active_sender_terminal' || code === 'terminal_handle_stale')) {
             this.log(`mailbox ${from} is gone (${code}); opening a new one`)
             const lost = Object.entries(this.j.pending).filter(([, p]) => p.mailbox === from).map(([id]) => id)
-            await this.expire(lost, 'The reply mailbox was closed before the answer came.')
+            await this.expire(lost, t(this.lang(), 'err.mailboxClosed'))
             await this.lock(() => this.retire(from))
             continue
           }
@@ -548,7 +553,7 @@ export class Mailbox {
   private async expireOld(): Promise<void> {
     const now = this.now()
     const late = Object.entries(this.j.pending).filter(([, p]) => now - p.at >= ANSWER_TIMEOUT_MS).map(([id]) => id)
-    await this.expire(late, (p) => `No answer from ${p.bot} after ${Math.round(ANSWER_TIMEOUT_MS / 60_000)} minutes.`)
+    await this.expire(late, (p) => t(this.lang(), 'err.noAnswer', { bot: p.bot, minutes: String(Math.round(ANSWER_TIMEOUT_MS / 60_000)) }))
     if (this.j.held.some((h) => now - h.at >= HOLD_MS)) await this.commit((j) => this.pruneHeld(j), true)
     if (late.length) this.events.changed()
   }

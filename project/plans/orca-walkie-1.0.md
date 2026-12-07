@@ -12,6 +12,7 @@ commits: authorized
 - [x] Audit before publishing, three passes by a separate reviewer (secrets, personal data, binaries, catalog rules): findings fixed
 - [x] `orca plugin test`, `validate` and `check` pass; the plugin ran locally with its own id
 - [x] Renamed to "Walkie Talkie for Orca" in 1.0.1 (the catalog reserves display names that start with "Orca"): repo `orca-walkie-talkie`, tag `v1.0.1`
+- [x] 1.0.2: bilingual interface (English and Spanish, follows Orca's language, setting `language` forces one): `panel/i18n.ts`, `test/unit/i18n.test.ts`, 199 unit tests
 - [x] Single initial commit tagged `v1.0.0`, GitHub release, topic `orca-plugin` (the catalog lists a public repo that has the topic and a `vX.Y.Z` tag, no form)
 
 The catalog listing itself is automatic and outside this plan: check
