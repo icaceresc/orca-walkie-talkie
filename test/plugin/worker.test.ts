@@ -114,7 +114,7 @@ test('V5 one press reaching both paths sends once: the second finds the lock or 
   const release = t.holdSends()
   const fromPanel = worker.request('send', { text: 'Hola', revision: 3 })
   await new Promise((r) => setTimeout(r, 10))
-  assert.equal(await worker.command('send'), 'Orca Walkie: repeated press ignored.', 'the shortcut of the same press is dropped')
+  assert.equal(await worker.command('send'), 'Walkie Talkie for Orca: repeated press ignored.', 'the shortcut of the same press is dropped')
   release()
   assert.equal(((await fromPanel) as SendResult).outcome, 'sent')
   await worker.command('send') // the same press, arriving after the send finished
@@ -148,7 +148,7 @@ test('V5 talk, listen and bot switching run once per press within 300 ms', async
 test('V4 talk opens the panel and asks it to focus the box; nothing presses keys', async () => {
   const t = setup()
   const worker = await mountWorker(t.main, { host: t.host })
-  assert.equal(await worker.command('talk'), 'Orca Walkie: panel shown; now press Win+H to dictate.')
+  assert.equal(await worker.command('talk'), 'Walkie Talkie for Orca: panel shown; now press Win+H to dictate.')
   assert.ok(t.calls.some((c) => c.join(' ') === 'plugin open local.walkie --panel walkie --json'))
   const focus = worker.posts.find((p) => p.event === 'focus')?.payload as { at: number }
   assert.equal(typeof focus.at, 'number')
@@ -595,7 +595,7 @@ test('review 3: a Cross while the recording is being transcribed does not answer
   await new Promise((r) => setTimeout(r, 310))
   const finishing = worker.command('talk') // Square again: stop, transcribe, send
   await new Promise((r) => setTimeout(r, 320))
-  assert.equal(await worker.command('send'), 'Orca Walkie: still finishing the message.')
+  assert.equal(await worker.command('send'), 'Walkie Talkie for Orca: still finishing the message.')
   open()
   await finishing
   assert.equal(t.sends(), 1, 'only the dictated message was sent')
@@ -664,7 +664,7 @@ test('review 6: Cross while the microphone is still opening does not answer the 
   const worker = await mountWorker(t.main, { host: t.host })
   const talking = worker.command('talk')
   await new Promise((r) => setTimeout(r, 320))
-  assert.equal(await worker.command('send'), 'Orca Walkie: still finishing the message.')
+  assert.equal(await worker.command('send'), 'Walkie Talkie for Orca: still finishing the message.')
   assert.equal(t.sends(), 0)
   open()
   await talking
@@ -809,8 +809,8 @@ test('0.5.0 review: while the recording is turned into words, Circle and Square 
   await new Promise((res) => setTimeout(res, 310))
   const finishing = worker.command('talk') // Square again: stop, transcribe, send
   await new Promise((res) => setTimeout(res, 320))
-  assert.equal(await worker.command('cancel'), 'Orca Walkie: still finishing the message.')
-  assert.equal(await worker.command('talk'), 'Orca Walkie: still finishing the message.')
+  assert.equal(await worker.command('cancel'), 'Walkie Talkie for Orca: still finishing the message.')
+  assert.equal(await worker.command('talk'), 'Walkie Talkie for Orca: still finishing the message.')
   assert.equal(f.calls.filter((c) => c.startsWith('start')).length, 1, 'no second recording')
   assert.ok(!f.calls.includes('cancel'))
   open()

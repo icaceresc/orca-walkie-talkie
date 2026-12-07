@@ -1,4 +1,4 @@
-// walkie-pad: Orca Walkie's DualSense helper. A thin HID pipe between the plugin worker
+// walkie-pad: Walkie Talkie for Orca's DualSense helper. A thin HID pipe between the plugin worker
 // (src/pad.ts) and a DualSense on USB or Bluetooth. The worker decides what to show (which button,
 // which colour, which vibration); this helper refuses anything outside that small set and keeps
 // its own safety bounds, because it is the one program HidHide lets near the controller.

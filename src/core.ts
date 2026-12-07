@@ -1,5 +1,5 @@
 /**
- * The Orca Walkie cycle, free of Orca: bot list and selection, draft, send, mailbox wait,
+ * The Walkie Talkie for Orca cycle, free of Orca: bot list and selection, draft, send, mailbox wait,
  * answer matching, speaking, auto-read and status. Everything outside comes in as adapters
  * (CLI, voice, storage, settings, log, timers); changes go out through `onChange` and
  * `onFocus`. src/worker.ts wires it to Orca; another host (a game overlay) can wire it too.
@@ -173,8 +173,8 @@ function askLine(bot: string, ask: Ask, lang: Lang): string {
 }
 
 const HINT: Record<Lang, string> = {
-  es: '(Dictado por voz por tu dueño con Orca Walkie; tu respuesta se leerá en voz alta, así que mejor corta y en texto simple, sin tablas ni código.)',
-  en: '(Dictated by voice by your owner through Orca Walkie; your answer will be read aloud, so a short, plain answer without tables or code is best.)'
+  es: '(Dictado por voz por tu dueño con Walkie Talkie for Orca; tu respuesta se leerá en voz alta, así que mejor corta y en texto simple, sin tablas ni código.)',
+  en: '(Dictated by voice by your owner through Walkie Talkie for Orca; your answer will be read aloud, so a short, plain answer without tables or code is best.)'
 }
 
 export class WalkieCore {

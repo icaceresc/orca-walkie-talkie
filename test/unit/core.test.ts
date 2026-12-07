@@ -92,7 +92,7 @@ test('send -> waiting -> answer read aloud -> mailbox closed after the grace per
   assert.ok(t.states.some((s) => s.status === 'sending'))
   const [sent] = t.f.sent
   assert.equal(sent.subject, 'Hola Orion, ¿qué color usarías para un avatar')
-  assert.ok(sent.body.startsWith('(Dictado por voz por tu dueño con Orca Walkie'))
+  assert.ok(sent.body.startsWith('(Dictado por voz por tu dueño con Walkie Talkie for Orca'))
   t.f.deliver('term_1', answerMail(sent.id, 'Orion', 'Elijo el **rojo bermellón**: se lee a 32 px.'))
   await tick()
   assert.equal(t.core.state().answer?.text, 'Elijo el **rojo bermellón**: se lee a 32 px.')

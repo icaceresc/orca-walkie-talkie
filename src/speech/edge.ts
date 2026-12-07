@@ -4,7 +4,7 @@
 // (https://github.com/shu-vro/orca-read-aloud, src/tts.ts, Copyright (c) 2026 Shirshen, MIT), a
 // port of rany2/edge-tts (licensed LGPLv3). Out of caution this file stays under the GNU Lesser
 // General Public License, version 3: licenses/LGPL-3.0.txt, licenses/GPL-3.0.txt and
-// THIRD_PARTY_NOTICES.md. The rest of Orca Walkie is MIT. This file was modified for Orca Walkie
+// THIRD_PARTY_NOTICES.md. The rest of Walkie Talkie for Orca is MIT. This file was modified for Walkie Talkie for Orca
 // on 2026-12-07 (a small adaptation of the socket code, tests and options). The Sec-MS-GEC token
 // comes from ./gec.ts.
 import { randomUUID } from 'node:crypto'

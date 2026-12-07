@@ -119,7 +119,7 @@ const capMail = (m: Mail): Mail => (m.text.length > MAX_TEXT ? { ...m, text: m.t
 export class ShuttingDown extends Error {
   code = 'shutting_down'
   constructor() {
-    super('Orca Walkie is restarting; try again')
+    super('Walkie Talkie for Orca is restarting; try again')
   }
 }
 

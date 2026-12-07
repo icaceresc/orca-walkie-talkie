@@ -2,18 +2,18 @@
   <img src="docs/flags/gb.svg" height="14" alt="United Kingdom flag"> <b>English</b> &nbsp;·&nbsp; <img src="docs/flags/py.svg" height="14" alt="Paraguay flag"> <a href="README.es.md">Español</a>
 </p>
 
-<h1 align="center">Orca Walkie</h1>
+<h1 align="center">Walkie Talkie for Orca</h1>
 
 <p align="center"><b>Talk to your Orca Bots with your voice, and hear them answer.</b><br>
 Pick a bot, speak, send, listen: from the keyboard or from a game controller.<br>
 Windows · local Whisper · optional DualSense</p>
 
 <p align="center">
-  <a href="https://github.com/icaceresc/orca-walkie/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/icaceresc/orca-walkie?sort=semver&style=flat-square&label=version&color=0078D4"></a>
+  <a href="https://github.com/icaceresc/orca-walkie-talkie/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/icaceresc/orca-walkie-talkie?sort=semver&style=flat-square&label=version&color=0078D4"></a>
   <a href="LICENSE"><img alt="MIT license (two files LGPL-3.0-only)" src="https://img.shields.io/badge/license-MIT%20%2B%20LGPL--3.0--only%20(2%20files)-6e7781?style=flat-square"></a>
 </p>
 
-Orca Walkie is a plugin for [Orca](https://orca.dev). It puts a walkie-talkie for your Bots in the
+Walkie Talkie for Orca is a plugin for [Orca](https://orca.dev). It puts a walkie-talkie for your Bots in the
 right sidebar: the microphone records, Whisper turns your voice into text on your own PC, the text
 goes to the bot you picked, and the answer is read aloud in the bot's own voice.
 
@@ -71,12 +71,12 @@ sent to the chat where it was asked.
 
 ## Install
 
-**From Orca's plugin catalog**: open Orca's plugins, find *Orca Walkie* and install it. Until it
+**From Orca's plugin catalog**: open Orca's plugins, find *Walkie Talkie for Orca* and install it. Until it
 shows there, or to try it from source:
 
 ```powershell
-git clone https://github.com/icaceresc/orca-walkie
-cd orca-walkie
+git clone https://github.com/icaceresc/orca-walkie-talkie
+cd orca-walkie-talkie
 orca plugin dev load .
 ```
 
@@ -85,7 +85,7 @@ them from a clone of this repository (the command above), whichever way you inst
 
 Approve what it prints. It asks for its own storage and settings, `workspace:read` to open its
 reply mailbox in the workspace in front, and `workspace:write` to hide the right sidebar when the
-open/close key closes the panel. Open the **Orca Walkie** panel (bot icon) in the right sidebar.
+open/close key closes the panel. Open the **Walkie Talkie for Orca** panel (bot icon) in the right sidebar.
 
 Then, once, install the local engines (Whisper and the offline voice):
 
@@ -144,7 +144,7 @@ specification; no code was copied.
 
 ## Settings
 
-Settings → Plugins → Orca Walkie.
+Settings → Plugins → Walkie Talkie for Orca.
 
 - **Where messages land**: the bot's Home Chat (default) or one dedicated Walkie chat per bot.
 - **Read answers aloud automatically**, and **Tell the bot its answer will be read aloud** (one
@@ -160,7 +160,7 @@ Settings → Plugins → Orca Walkie.
 
 Orca's plugin API has no bot methods, so the worker drives the `orca` CLI (`orca bot list`,
 `orca orchestration send --to bot:<name>`). Answers come back by mail to a small terminal tab
-titled "Orca Walkie", opened while an answer is pending and closed 30 s after the last one; keep it
+titled "Walkie Talkie for Orca", opened while an answer is pending and closed 30 s after the last one; keep it
 open while you wait. A PowerShell helper plays the audio, another owns the global keys, and a
 Python process records the microphone and runs Whisper (unloaded after 10 minutes idle). The cycle
 logic (`src/core.ts`) has no Orca imports.
@@ -202,4 +202,4 @@ faster-whisper (MIT) running OpenAI's Whisper large-v3-turbo (MIT), and
 program) with the es_AR-daniela-high voice (its model card names the source dataset and its
 CC BY-SA 4.0 licence).
 
-The rest of Orca Walkie is released under the [MIT license](LICENSE).
+The rest of Walkie Talkie for Orca is released under the [MIT license](LICENSE).

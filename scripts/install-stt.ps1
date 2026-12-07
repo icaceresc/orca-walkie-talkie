@@ -1,4 +1,4 @@
-# Installs the local voice engines for Orca Walkie: a Python venv with faster-whisper
+# Installs the local voice engines for Walkie Talkie for Orca: a Python venv with faster-whisper
 # (Whisper large-v3-turbo, Spanish + English, runs on the GPU when CUDA works, else on the CPU),
 # its CUDA libraries and the microphone library, plus Piper with a Spanish (Argentina) voice for
 # reading answers offline. Nothing paid, nothing online after the install.

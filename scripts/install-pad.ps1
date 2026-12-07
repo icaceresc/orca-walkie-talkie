@@ -1,4 +1,4 @@
-# Orca Walkie: DualSense directo. Builds the helper walkie-pad.exe from scripts\pad\walkie-pad.cs with
+# Walkie Talkie for Orca: DualSense directo. Builds the helper walkie-pad.exe from scripts\pad\walkie-pad.cs with
 # the C# compiler that ships with Windows (.NET Framework 4) and, if HidHide is installed, adds that
 # one program to HidHide's application list so it can see the controller HidHide hides.
 # Changes exactly two things: the file %LOCALAPPDATA%\walkie\pad\walkie-pad.exe, and one

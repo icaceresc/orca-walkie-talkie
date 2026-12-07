@@ -1,4 +1,4 @@
-"""Local speech-to-text server for Orca Walkie (Whisper through faster-whisper).
+"""Local speech-to-text server for Walkie Talkie for Orca (Whisper through faster-whisper).
 
 The plugin worker starts this with the Python of the venv made by scripts/install-stt.ps1 and
 talks to it with one JSON object per line on stdin (commands) and stdout (events). It records the

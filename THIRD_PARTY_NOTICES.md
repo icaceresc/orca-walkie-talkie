@@ -6,7 +6,7 @@
 (`src/edge_tts/drm.py` and the speech socket), which is licensed under the GNU Lesser General Public
 License, version 3 (the MIT licence of that project covers only its `srt_composer.py`). Those two
 files stay under the LGPL-3.0-only and carry a notice saying so and the date they were modified
-(2026-12-07); the rest of Orca Walkie is MIT. The
+(2026-12-07); the rest of Walkie Talkie for Orca is MIT. The
 full texts are in `licenses/LGPL-3.0.txt` and `licenses/GPL-3.0.txt`. Both files are plain
 TypeScript source in this repository: you may modify them and run your modified copy of the plugin.
 

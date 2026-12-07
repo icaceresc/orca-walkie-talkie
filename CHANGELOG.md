@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+
+Renamed to Walkie Talkie for Orca (the catalog reserves display names that start with "Orca"); the
+repository is now `icaceresc/orca-walkie-talkie`. The id (`walkie`) and your settings do not change.
+
 ## 1.0.0
 
 First public release.

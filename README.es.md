@@ -2,18 +2,18 @@
   <img src="docs/flags/gb.svg" height="14" alt="Bandera del Reino Unido"> <a href="README.md">English</a> &nbsp;·&nbsp; <img src="docs/flags/py.svg" height="14" alt="Bandera de Paraguay"> <b>Español</b>
 </p>
 
-<h1 align="center">Orca Walkie</h1>
+<h1 align="center">Walkie Talkie for Orca</h1>
 
 <p align="center"><b>Hablale a tus Bots de Orca con la voz y escuchá sus respuestas.</b><br>
 Elegí un bot, hablá, enviá, escuchá: con el teclado o con un mando.<br>
 Windows · Whisper local · DualSense opcional</p>
 
 <p align="center">
-  <a href="https://github.com/icaceresc/orca-walkie/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/icaceresc/orca-walkie?sort=semver&style=flat-square&label=versi%C3%B3n&color=0078D4"></a>
+  <a href="https://github.com/icaceresc/orca-walkie-talkie/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/icaceresc/orca-walkie-talkie?sort=semver&style=flat-square&label=versi%C3%B3n&color=0078D4"></a>
   <a href="LICENSE"><img alt="Licencia MIT (dos archivos LGPL-3.0-only)" src="https://img.shields.io/badge/licencia-MIT%20%2B%20LGPL--3.0--only%20(2%20archivos)-6e7781?style=flat-square"></a>
 </p>
 
-Orca Walkie es un plugin de [Orca](https://orca.dev). Pone un walkie-talkie para tus Bots en la
+Walkie Talkie for Orca es un plugin de [Orca](https://orca.dev). Pone un walkie-talkie para tus Bots en la
 barra lateral derecha: el micrófono graba, Whisper convierte tu voz en texto en tu propia PC, el
 texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese bot.
 
@@ -72,12 +72,12 @@ decisión y la respuesta puede enviarse al chat donde se hizo.
 
 ## Instalación
 
-**Desde el catálogo de plugins de Orca**: abrí los plugins de Orca, buscá *Orca Walkie* e instalalo.
+**Desde el catálogo de plugins de Orca**: abrí los plugins de Orca, buscá *Walkie Talkie for Orca* e instalalo.
 Mientras no aparezca ahí, o para probarlo desde el código:
 
 ```powershell
-git clone https://github.com/icaceresc/orca-walkie
-cd orca-walkie
+git clone https://github.com/icaceresc/orca-walkie-talkie
+cd orca-walkie-talkie
 orca plugin dev load .
 ```
 
@@ -87,7 +87,7 @@ instalaste el plugin.
 
 Aprobá lo que muestra. Pide su propio almacenamiento y ajustes, `workspace:read` para abrir su
 buzón de respuestas en el espacio de trabajo al frente, y `workspace:write` para ocultar la barra
-lateral derecha cuando la tecla de abrir/cerrar cierra el panel. Abrí el panel **Orca Walkie**
+lateral derecha cuando la tecla de abrir/cerrar cierra el panel. Abrí el panel **Walkie Talkie for Orca**
 (ícono de bot) en la barra lateral derecha.
 
 Después, una vez, instalá los motores locales (Whisper y la voz sin conexión):
@@ -149,7 +149,7 @@ ayudante, o sin mando conectado, el plugin funciona igual que antes. Los reporte
 
 ## Ajustes
 
-Ajustes → Plugins → Orca Walkie.
+Ajustes → Plugins → Walkie Talkie for Orca.
 
 - **Dónde caen los mensajes**: el Home Chat del bot (por defecto) o un chat Walkie dedicado por bot.
 - **Leer las respuestas en voz alta automáticamente**, y **Avisarle al bot que su respuesta se
@@ -166,7 +166,7 @@ Ajustes → Plugins → Orca Walkie.
 
 La API de plugins de Orca no tiene métodos de bots, así que el worker maneja la CLI `orca`
 (`orca bot list`, `orca orchestration send --to bot:<nombre>`). Las respuestas vuelven por correo a
-una pestaña de terminal chica titulada "Orca Walkie", que se abre mientras hay una respuesta
+una pestaña de terminal chica titulada "Walkie Talkie for Orca", que se abre mientras hay una respuesta
 pendiente y se cierra 30 s después de la última; dejala abierta mientras esperás. Un ayudante de
 PowerShell reproduce el audio, otro tiene las teclas globales, y un proceso de Python graba el
 micrófono y corre Whisper (se descarga de memoria tras 10 minutos sin uso). La lógica del ciclo
@@ -211,4 +211,4 @@ incluidos: faster-whisper (MIT) con el Whisper large-v3-turbo de OpenAI (MIT), y
 comandos instalado) con la voz es_AR-daniela-high (su ficha del modelo nombra el conjunto de datos
 de origen y su licencia CC BY-SA 4.0).
 
-El resto de Orca Walkie se publica bajo la [licencia MIT](LICENSE).
+El resto de Walkie Talkie for Orca se publica bajo la [licencia MIT](LICENSE).

@@ -3,7 +3,7 @@
 // (Copyright (c) 2026 Shirshen, MIT), which is a port of rany2/edge-tts src/edge_tts/drm.py
 // (Copyright rany2 and contributors, licensed LGPLv3). This file therefore stays under the GNU
 // Lesser General Public License, version 3: licenses/LGPL-3.0.txt and licenses/GPL-3.0.txt, and
-// THIRD_PARTY_NOTICES.md. The rest of Orca Walkie is MIT. Modified 2026-12-07: only this header
+// THIRD_PARTY_NOTICES.md. The rest of Walkie Talkie for Orca is MIT. Modified 2026-12-07: only this header
 // was added to the file as taken from Read Aloud for Orca.
 /**
  * The Sec-MS-GEC token the speech WebSocket requires, scheme v2 ("<16 hex>-<64 hex>").

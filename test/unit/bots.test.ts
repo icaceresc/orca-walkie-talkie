@@ -65,7 +65,7 @@ test('mailbox commands: create in a resolved workspace, send with --from and std
   })
   const cli = new OrcaCli({ run, worktree: async () => 'id:repo::C:/src/app' })
   assert.equal(await cli.createMailbox(), MAILBOX)
-  assert.deepEqual(calls[0].args, ['terminal', 'create', '--worktree', 'id:repo::C:/src/app', '--title', 'Orca Walkie', '--shell', 'cmd.exe', '--json'])
+  assert.deepEqual(calls[0].args, ['terminal', 'create', '--worktree', 'id:repo::C:/src/app', '--title', 'Walkie Talkie for Orca', '--shell', 'cmd.exe', '--json'])
   assert.equal(await cli.send({ from: MAILBOX, bot: 'Orion', subject: 'Walkie', body: 'Hola Orion', chat: 'new' }), 'msg_000000000001')
   assert.deepEqual(calls[1].args, [
     'orchestration', 'send', '--to', 'bot:Orion', '--type', 'question', '--subject', 'Walkie',

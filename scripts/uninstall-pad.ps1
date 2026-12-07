@@ -1,4 +1,4 @@
-# Orca Walkie: undoes scripts\install-pad.ps1. Removes walkie-pad.exe from HidHide's application
+# Walkie Talkie for Orca: undoes scripts\install-pad.ps1. Removes walkie-pad.exe from HidHide's application
 # list and deletes %LOCALAPPDATA%\walkie\pad\walkie-pad.exe (and the pad folder if it is empty).
 # Nothing else in HidHide, DSX or ViGEm is touched. Disable or reload the plugin first so the helper
 # is not running (Windows cannot delete a running program).

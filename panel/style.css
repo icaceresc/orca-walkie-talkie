@@ -1,4 +1,4 @@
-/* Orca Walkie · PlayStation-grade dark focus console (always dark, zero network). */
+/* Walkie Talkie for Orca · PlayStation-grade dark focus console (always dark, zero network). */
 @property --phase-color {
   syntax: '<color>';
   inherits: true;

@@ -68,7 +68,7 @@ export class CliError extends Error {
 export const DEAD_MAILBOX_CODES: ReadonlySet<string> = new Set(['no_active_sender_terminal', 'terminal_handle_stale'])
 
 const DEFAULT_TIMEOUT_MS = 20_000
-const MAILBOX_TITLE = 'Orca Walkie'
+const MAILBOX_TITLE = 'Walkie Talkie for Orca'
 /** Variables that would route the CLI to another pane's mailbox or another Orca server. v1 is local. */
 const ROUTING_ENV = ['ORCA_TERMINAL_HANDLE', 'ORCA_ENVIRONMENT', 'ORCA_PAIRING_CODE']
 
@@ -278,7 +278,7 @@ export type OrcaCliOptions = {
   worktree?: string | (() => Promise<string | null>)
 }
 
-/** The CLI commands Orca Walkie uses, one method each, no state. */
+/** The CLI commands Walkie Talkie for Orca uses, one method each, no state. */
 export class OrcaCli {
   private readonly run: Runner
   private readonly worktree: string | (() => Promise<string | null>)

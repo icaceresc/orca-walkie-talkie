@@ -1,4 +1,4 @@
-// The Orca Walkie panel, focus mode: the selected bot as a big medal in a carousel, a ring
+// The Walkie Talkie for Orca panel, focus mode: the selected bot as a big medal in a carousel, a ring
 // that follows the voice while Windows voice typing listens, the answer in large text, the
 // message box voice typing types into, PlayStation-style hints and short sounds. All work goes
 // to the worker through `orca.plugin.request`; no network.
