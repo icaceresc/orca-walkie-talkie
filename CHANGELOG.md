@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+An overlay over other apps.
+
+- With a game or another app in front, the open/close key (F13, the DualSense touchpad) shows the
+  panel as an overlay on top of it, on a blurred and darkened picture of that screen. Pick a bot,
+  talk, send, hear the answer and answer a bot's questions from there; the key, Esc or the close
+  button return to the app. The picture is deleted when the overlay closes.
+- New setting **Open key with another app in front** (overlay, or bring Orca forward as before).
+- A game in true exclusive full screen cannot be drawn over; the key then brings Orca forward.
+
 ## 1.0.3
 
 The step names in the panel are no longer clipped below the baseline (the "g" of Listening).

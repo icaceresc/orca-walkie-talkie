@@ -147,6 +147,34 @@ corré `HidHideCLI.exe --app-list`; para deshacerlo, desactivá el plugin y corr
 ayudante, o sin mando conectado, el plugin funciona igual que antes. Los reportes siguen el driver
 `hid-playstation` de Linux como especificación; no se copió código.
 
+## Capa sobre otras aplicaciones
+
+Con un juego u otra aplicación al frente, la tecla de abrir/cerrar (**F13**, o el **panel táctil del
+DualSense**) muestra el panel como una **capa encima de esa aplicación**, sobre una imagen
+desenfocada y oscurecida de la pantalla donde se abrió, como el botón guía de una consola. Desde ahí
+elegís un bot, hablás, enviás, escuchás y leés la respuesta y respondés las preguntas de un bot, con
+las mismas teclas y botones que en Orca. Volvés a apretar la tecla (o **Esc**, o el botón de cerrar)
+y estás de nuevo en el juego, con su ventana otra vez al frente.
+
+- Es el mismo panel, en una ventana de Microsoft Edge (Chrome si no hay Edge) que el plugin abre con
+  su propia carpeta de perfil, así que el perfil, las cookies y las extensiones de tu navegador no
+  se tocan. La ventana la sirve el plugin solo en `127.0.0.1`, en un puerto al azar detrás de un
+  token al azar, y solo mientras la capa está abierta; nada sale de tu PC.
+- **La imagen de la pantalla** se toma cuando apretás la tecla, queda como un archivo en
+  `%LOCALAPPDATA%\walkie\overlay`, se muestra detrás del panel y **se borra al cerrar la capa**.
+  Es fija, no en vivo: el juego sigue corriendo atrás.
+- Mientras está abierta, F14-F19 y los botones del DualSense actúan aunque Orca no esté al frente.
+- Funciona con **ventana y pantalla completa sin bordes**. Un juego en **pantalla completa
+  exclusiva** no admite que otra ventana se dibuje encima: ahí la tecla vuelve a traer Orca al
+  frente. Usá ventana o pantalla completa sin bordes.
+- El juego sigue viendo el DualSense (por DSX o Steam Input) con la capa abierta: apretar Cuadrado en
+  la capa también es un botón en el juego. La capa está pensada para las pausas; si importa, usá el
+  teclado (F14-F19) o el panel táctil.
+- El dictado con Whisper local funciona; el **dictado de Windows (Win+H)** necesita Orca al frente,
+  así que apretá Win+H vos en el cuadro de mensaje de la capa, o usá Whisper local.
+- El ajuste **Open key with another app in front** alterna entre la capa y el comportamiento de
+  antes (traer Orca al frente).
+
 ## Ajustes
 
 Ajustes → Plugins → Walkie Talkie for Orca.
@@ -155,6 +183,7 @@ Ajustes → Plugins → Walkie Talkie for Orca.
   idioma de Orca (español para cualquier variante, inglés para el resto); este ajuste fuerza inglés o
   español. Los títulos de los comandos y esta página de ajustes quedan siempre en inglés: Orca no
   traduce el manifiesto de un plugin.
+- **Open key with another app in front**: la capa sobre la aplicación (por defecto) o traer Orca al frente.
 - **Dónde caen los mensajes**: el Home Chat del bot (por defecto) o un chat Walkie dedicado por bot.
 - **Leer las respuestas en voz alta automáticamente**, y **Avisarle al bot que su respuesta se
   leerá en voz alta** (una línea corta que pide una respuesta breve y simple).

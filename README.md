@@ -132,7 +132,7 @@ lets the plugin answer on it:
   once the controller is already in full mode.
 - Light colours: blue listening, cyan transcribing, violet thinking, green when an answer has
   arrived (briefly, it gives way to the next step), red Circle, amber "nothing to do". Square, Cross,
-  Triangle and Circle act only while Orca is in front; the touchpad works from any window. Setting **DualSense feedback** (vibration and light, vibration only, light
+  Triangle and Circle act only while Orca is in front (or the overlay is open); the touchpad works from any window. Setting **DualSense feedback** (vibration and light, vibration only, light
   only, off) and **vibration strength** (soft, medium, strong).
 
 If [HidHide](https://github.com/nefarius/HidHide) hides your controller, the installer adds
@@ -142,6 +142,34 @@ runs `--app-unreg` for that file, deletes the `.exe` and removes the pad folder 
 connected, the plugin works as before. Reports follow the Linux `hid-playstation` driver as a
 specification; no code was copied.
 
+## Overlay over other apps
+
+With a game or any other app in front, the open/close key (**F13**, or the **DualSense touchpad**)
+shows the panel as an **overlay on top of that app**, on a blurred and darkened picture of the
+screen it opened over, like a console's guide button. From there you pick a bot, talk, send, hear
+and read the answer and answer a bot's questions, with the same keys and buttons as in Orca. Press
+the key again (or **Esc**, or the close button) and you are back in the game, with its window in
+front again.
+
+- It is the same panel, shown in a window of Microsoft Edge (Chrome if there is no Edge) that the
+  plugin opens with its own profile folder, so your browser's profile, cookies and extensions are
+  never touched. The window is served by the plugin on `127.0.0.1` only, on a random port behind a
+  random token, and only while the overlay is open; nothing leaves your PC.
+- **The picture of the screen** is taken when you press the key, kept as a file in
+  `%LOCALAPPDATA%\walkie\overlay`, shown behind the panel and **deleted when the overlay closes**.
+  It is still, not live: the game keeps running behind it.
+- While it is open, F14-F19 and the DualSense buttons act even though Orca is not in front.
+- **Windows and borderless full screen** work. A game in true **exclusive full screen** cannot be
+  drawn over by any other window: the key then falls back to bringing Orca forward. Use a window or
+  borderless full screen.
+- The game still sees the DualSense (through DSX or Steam Input) while the overlay is open: pressing
+  Square in the overlay is also a press in the game. The overlay is meant for pauses; use the
+  keyboard (F14-F19) or the touchpad if that matters.
+- Local Whisper dictation works in it; **Windows voice typing (Win+H)** needs Orca in front, so
+  press Win+H yourself in the overlay's message box, or use local Whisper.
+- The setting **Open key with another app in front** switches between the overlay and the old
+  behaviour (bring Orca forward).
+
 ## Settings
 
 Settings → Plugins → Walkie Talkie for Orca.
@@ -150,6 +178,7 @@ Settings → Plugins → Walkie Talkie for Orca.
   language (English, or Spanish for any Spanish locale); this setting forces English or Spanish.
   Command titles and this settings page are always in English: Orca has no translations for a
   plugin's own manifest.
+- **Open key with another app in front**: the overlay over it (default) or bring Orca forward.
 - **Where messages land**: the bot's Home Chat (default) or one dedicated Walkie chat per bot.
 - **Read answers aloud automatically**, and **Tell the bot its answer will be read aloud** (one
   short line asking for a short, plain answer).
