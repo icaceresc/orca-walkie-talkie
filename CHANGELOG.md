@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3
+
+The step names in the panel are no longer clipped below the baseline (the "g" of Listening).
+
 ## 1.0.2
 
 The interface is bilingual: English and Spanish.

@@ -1529,6 +1529,7 @@ main:not([data-phase='asking']) #send[data-accept='true']:not(:disabled) {
   white-space: nowrap;
   overflow: hidden;
   line-height: 1.2;
+  padding-bottom: 0.18em;
   transition: max-width 260ms var(--ease-spring), opacity 220ms ease, color 240ms ease;
 }
 
