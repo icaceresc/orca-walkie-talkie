@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.2
 
 The worker is ready at once, even when Orca is slow.
 
