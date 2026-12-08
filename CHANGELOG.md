@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.4
+
+A long wait is not an error.
+
+- Fix: a bot that worked longer than 15 minutes made the card show "No answer from <bot> after 15 minutes". The plugin now waits up to 6 hours and, if that passes, stops waiting without showing an error (the answer is still in the bot's chat).
+
 ## 1.2.3
 
 Answers are no longer lost when the reply mailbox disappears.

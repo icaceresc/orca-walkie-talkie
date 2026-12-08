@@ -280,8 +280,9 @@ export class WalkieCore {
       sleep: deps.sleep,
       events: {
         answer: (bot, answer) => this.onAnswer(bot, answer),
-        expired: (bot, reason) => {
-          this.errors[bot] = reason
+        expired: (bot, reason, quiet) => {
+          if (quiet) this.log(`stopped waiting for ${bot}: ${reason}`)
+          else this.errors[bot] = reason
           this.changed()
         },
         changed: () => void this.changed()

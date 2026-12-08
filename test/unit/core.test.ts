@@ -1,7 +1,7 @@
 // The Orca-free core with fakes (test/unit/fakes.ts): CLI, voice, storage, settings.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { WalkieCore, DEFAULT_SETTINGS, MAILBOX_GRACE_MS, readSettings, type WalkieState } from '../../src/core.ts'
+import { WalkieCore, ANSWER_TIMEOUT_MS, DEFAULT_SETTINGS, MAILBOX_GRACE_MS, readSettings, type WalkieState } from '../../src/core.ts'
 import { answerMail, FakeCliError, fakeCli, fakeStore, fakeTimers, gate, instantSleep, tick } from './fakes.ts'
 
 /** A voice whose `speak` lasts until `finish()` or `stop()`. */
@@ -58,6 +58,21 @@ test('settings: defaults, and wrong values keep the default', () => {
   assert.deepEqual(readSettings({}), DEFAULT_SETTINGS)
   const s = readSettings({ chat: 'dedicated', engine: 'nope', rate: 20, volume: 'loud', voiceEs: '  ', autoRead: false })
   assert.deepEqual([s.chat, s.engine, s.rate, s.volume, s.voiceEs, s.autoRead], ['dedicated', 'edge', 20, 100, 'es-AR-ElenaNeural', false])
+})
+
+test('1.2.4: a long wait ends quietly: no "No answer" error on the card', async () => {
+  let now = 1_000
+  const t = setup({ now: () => now })
+  await t.core.start()
+  await t.core.setDraft('hola')
+  await t.core.send()
+  await tick()
+  assert.equal(t.core.state().status, 'waiting')
+  now += ANSWER_TIMEOUT_MS + 1
+  t.f.timeout()
+  await tick(60)
+  assert.notEqual(t.core.state().status, 'error')
+  assert.doesNotMatch(t.core.state().detail, /No answer|Sin respuesta/)
 })
 
 test('1.2.2: a background start does not wait for a slow bot list', async () => {

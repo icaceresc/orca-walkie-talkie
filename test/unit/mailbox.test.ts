@@ -9,12 +9,12 @@ function setup(options: { journal?: Partial<Journal>; now?: () => number } = {})
   const s = fakeStore(options.journal ? { [JOURNAL_KEY]: { v: 1, handle: null, closing: [], pending: {}, held: [], seen: [], answers: {}, chats: {}, ...options.journal } } : {})
   const t = fakeTimers()
   const answers: { bot: string; answer: StoredAnswer }[] = []
-  const expired: { bot: string; reason: string }[] = []
+  const expired: { bot: string; reason: string; quiet?: boolean }[] = []
   const logs: string[] = []
   const mailbox = new Mailbox({
     cli: f.cli,
     store: s.store,
-    events: { answer: (bot, answer) => void answers.push({ bot, answer }), expired: (bot, reason) => void expired.push({ bot, reason }), changed: () => {} },
+    events: { answer: (bot, answer) => void answers.push({ bot, answer }), expired: (bot, reason, quiet) => void expired.push({ bot, reason, quiet }), changed: () => {} },
     log: (m) => void logs.push(m),
     now: options.now,
     setTimer: t.setTimer,
@@ -180,7 +180,7 @@ test('#5 no check ever runs without a mailbox handle', async () => {
   assert.deepEqual(mailbox.pendingBots(), [])
 })
 
-test('#5 a question with no answer expires at the deadline and the mailbox then closes', async () => {
+test('#5 a question with no answer is quietly given up at the deadline and the mailbox then closes', async () => {
   let now = 0
   const { f, t, mailbox, expired } = setup({ now: () => now })
   await mailbox.load()
@@ -189,7 +189,8 @@ test('#5 a question with no answer expires at the deadline and the mailbox then 
   now = ANSWER_TIMEOUT_MS + 1
   f.timeout()
   await tick()
-  assert.deepEqual(expired.map((e) => e.reason), ['No answer from Orion after 15 minutes.'])
+  assert.deepEqual(expired.map((e) => [e.bot, e.quiet]), [['Orion', true]], 'not an error to show')
+  assert.ok(ANSWER_TIMEOUT_MS >= 60 * 60_000, 'a long task is not given up after minutes')
   assert.equal(t.fire(MAILBOX_GRACE_MS), 1)
   await tick()
   assert.ok(f.log.includes('close term_1'))
