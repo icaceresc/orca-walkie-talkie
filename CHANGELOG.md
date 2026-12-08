@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3
+
+Answers are no longer lost when the reply mailbox disappears.
+
+- Fix: when the mailbox terminal is gone while a question waits (its workspace was removed, Orca restarted), the bot's reply failed with `terminal_not_found` and nobody saw it. The plugin now notices, opens a new mailbox and asks the waiting question again from there (at most twice); the question text is kept in the journal for that.
+
 ## 1.2.2
 
 The worker is ready at once, even when Orca is slow.

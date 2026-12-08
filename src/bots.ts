@@ -66,7 +66,7 @@ export class CliError extends Error {
 }
 
 /** Codes that say a mailbox terminal no longer exists. Never inferred from message text. */
-export const DEAD_MAILBOX_CODES: ReadonlySet<string> = new Set(['no_active_sender_terminal', 'terminal_handle_stale'])
+export const DEAD_MAILBOX_CODES: ReadonlySet<string> = new Set(['no_active_sender_terminal', 'terminal_handle_stale', 'terminal_not_found'])
 
 const DEFAULT_TIMEOUT_MS = 20_000
 const MAILBOX_TITLE = 'Walkie Talkie for Orca'

@@ -19,7 +19,7 @@
  *   consuming check already under way to be journaled.
  */
 import { t, type Lang } from '../panel/i18n.ts'
-import type { Mail } from './bots.ts'
+import { DEAD_MAILBOX_CODES, type Mail } from './bots.ts'
 
 export type MailboxCli = {
   createMailbox(): Promise<string>
@@ -40,6 +40,11 @@ export type PendingRequest = {
   chatMode: ChatMode
   /** The chat it went to, when known (a dedicated chat id); null for the Home Chat or a new chat. */
   chatId: string | null
+  /** What was sent, kept so the question can be asked again if its mailbox disappears (older journals lack them). */
+  subject?: string
+  body?: string
+  /** How many times it was asked again from a new mailbox. */
+  resent?: number
 }
 export type StoredAnswer = { text: string; subject: string; at: number; messageId: string }
 export type Journal = {
@@ -70,6 +75,8 @@ export const DISPOSE_WAIT_MS = 3_000
 const SEEN_MAX = 200
 const PEEK_WAIT_MS = 60_000
 const CLOSE_ATTEMPTS = 3
+/** A question is asked again from a new mailbox at most this many times. */
+const MAX_RESENDS = 2
 
 export type MailboxEvents = {
   answer(bot: string, answer: StoredAnswer): void
@@ -392,7 +399,7 @@ export class Mailbox {
           })
         } catch (error) {
           const code = (error as { code?: string }).code ?? ''
-          if (attempt === 1 && !this.stopping && (code === 'no_active_sender_terminal' || code === 'terminal_handle_stale')) {
+          if (attempt === 1 && !this.stopping && DEAD_MAILBOX_CODES.has(code)) {
             this.log(`mailbox ${from} is gone (${code}); opening a new one`)
             const lost = Object.entries(this.j.pending).filter(([, p]) => p.mailbox === from).map(([id]) => id)
             await this.expire(lost, t(this.lang(), 'err.mailboxClosed'))
@@ -401,7 +408,7 @@ export class Mailbox {
           }
           throw error
         }
-        const pending: PendingRequest = { bot: request.bot, at: this.now(), mailbox: from, chatMode: request.chatMode, chatId: request.chatId }
+        const pending: PendingRequest = { bot: request.bot, at: this.now(), mailbox: from, chatMode: request.chatMode, chatId: request.chatId, subject: request.subject, body: request.body.slice(0, MAX_TEXT) }
         const accepted = await this.commit((j) => {
           j.pending[messageId] = pending
           this.pruneHeld(j)
@@ -463,11 +470,59 @@ export class Mailbox {
         failures = 0
       } catch (error) {
         if (signal.aborted) return
+        // The mailbox terminal is gone (closed, its workspace removed, Orca restarted): the bot's reply
+        // can no longer reach it, so open a new one and ask again rather than wait for nothing.
+        if (DEAD_MAILBOX_CODES.has((error as { code?: string }).code ?? '') && (await this.recover(handle).catch(() => false))) {
+          failures = 0
+          continue
+        }
         failures++
         this.log(`mailbox read failed (${failures}): ${(error as Error).message}`)
         await this.sleep(Math.min(60_000, 2_000 * 2 ** Math.min(failures - 1, 5)), signal)
       }
     }
+  }
+
+  /**
+   * `lost` mailbox is gone: retire it, open a new one and ask its waiting questions again from there
+   * (the original messages told the bots to reply to a terminal that no longer exists). A question that
+   * cannot be asked again is given up with the mailbox-closed reason. True when a new mailbox took over.
+   */
+  private async recover(lost: string | null): Promise<boolean> {
+    if (!lost || this.stopping || this.j.handle !== lost) return false
+    this.log(`mailbox ${lost} is gone; asking its questions again from a new one`)
+    await this.lock(() => this.retire(lost))
+    const mine = Object.entries(this.j.pending).filter(([, p]) => p.mailbox === lost)
+    const giveUp: string[] = []
+    for (const [id, p] of mine) {
+      if (this.stopping) return true
+      if (p.body === undefined || (p.resent ?? 0) >= MAX_RESENDS) {
+        giveUp.push(id)
+        continue
+      }
+      try {
+        const from = await this.lock(() => this.open())
+        const messageId = await this.cli.send({
+          from,
+          bot: p.bot,
+          subject: p.subject ?? '',
+          body: p.body,
+          chat: p.chatMode === 'dedicated' ? (p.chatId ?? 'new') : undefined
+        })
+        await this.commit((j) => {
+          const old = j.pending[id]
+          if (!old) return
+          delete j.pending[id]
+          j.pending[messageId] = { ...old, mailbox: from, resent: (old.resent ?? 0) + 1 }
+        }, true)
+        this.log(`asked ${p.bot} again from ${from} (${id} -> ${messageId})`)
+      } catch (error) {
+        this.log(`could not ask ${p.bot} again: ${(error as Error).message}`)
+        giveUp.push(id)
+      }
+    }
+    await this.expire(giveUp, t(this.lang(), 'err.mailboxClosed'))
+    return true
   }
 
   /** Journals the consumed batch; it stays in memory until that write works. */
