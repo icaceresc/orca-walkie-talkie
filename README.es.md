@@ -76,8 +76,10 @@ conserva el mando). Probado en vivo con un programa que no está en la lista de 
 el mando con la capa abierta no encuentra ningún mando, y lo recupera al cerrarla; pero un programa
 que ya tenía el mando abierto antes de abrir la capa lo sigue leyendo (Windows conserva su
 descriptor abierto), así que un juego que ya está corriendo puede seguir oyendo los botones. Un
-mando que no pase por el mando virtual de DSX no se oculta. El ajuste **Mando con la capa abierta**
-lo desactiva.
+mando que no pase por el mando virtual de DSX no se oculta, ni tampoco un mando Xbox real (tiene los
+mismos ids de fabricante y producto, así que el plugin le pregunta a Windows si cada mando cuelga del
+hub USB virtual de DSX y oculta solo los que sí). Viene **desactivado**: el ajuste **Mando con la capa
+abierta** lo activa.
 
 ## Requisitos
 

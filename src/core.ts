@@ -129,7 +129,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dictationLanguage: 'auto',
   language: 'auto',
   overlay: 'auto',
-  overlayPadLock: 'auto'
+  overlayPadLock: 'off'
 }
 
 /** Reads settings from any JSON-ish record, keeping defaults for missing or wrong values. */

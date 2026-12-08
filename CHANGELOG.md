@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.6
+
+HidHide is safe by default: a real Xbox controller is never hidden.
+
+- The setting **Controller while the overlay is open** is now off by default (turn it on to hide DSX's virtual pad from a game while the overlay is open).
+- When on, the plugin only hides a pad that Windows says hangs off DSX's virtual USB hub (ViGEm). A real Xbox 360 controller has the same vendor and product ids as DSX's virtual pad; before, both would have been hidden. If Windows cannot tell, nothing is hidden.
+
 ## 1.2.5
 
 The open questions of every bot show up and survive a slow Orca.
