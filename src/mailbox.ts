@@ -61,8 +61,11 @@ export type Journal = {
 }
 
 export const JOURNAL_KEY = 'journal'
-/** A question with no answer after this long is given up. */
-export const ANSWER_TIMEOUT_MS = 15 * 60_000
+/**
+ * A question with no answer after this long is no longer waited for, quietly (bots that work on a
+ * long task answer late; the answer is in the bot's chat anyway).
+ */
+export const ANSWER_TIMEOUT_MS = 6 * 60 * 60_000
 /** The mailbox stays open this long after the last answer, then closes. */
 export const MAILBOX_GRACE_MS = 30_000
 /** An answer that matches no question yet is kept this long, and at most HOLD_MAX of them. */
@@ -80,7 +83,8 @@ const MAX_RESENDS = 2
 
 export type MailboxEvents = {
   answer(bot: string, answer: StoredAnswer): void
-  expired(bot: string, reason: string): void
+  /** `quiet`: just no longer waited for (not an error to show). */
+  expired(bot: string, reason: string, quiet?: boolean): void
   changed(): void
 }
 
@@ -591,7 +595,7 @@ export class Mailbox {
   }
 
   /** Gives up the questions `ids` with `reason`. */
-  private async expire(ids: string[], reason: string | ((p: PendingRequest) => string)): Promise<void> {
+  private async expire(ids: string[], reason: string | ((p: PendingRequest) => string), quiet = false): Promise<void> {
     if (!ids.length) return
     const gone = await this.commit((j) => {
       const out: PendingRequest[] = []
@@ -601,14 +605,14 @@ export class Mailbox {
       }
       return out
     }, true)
-    for (const p of gone) this.events.expired(p.bot, typeof reason === 'string' ? reason : reason(p))
+    for (const p of gone) this.events.expired(p.bot, typeof reason === 'string' ? reason : reason(p), quiet)
   }
 
   /** Gives up questions past the deadline and forgets held answers past theirs. */
   private async expireOld(): Promise<void> {
     const now = this.now()
     const late = Object.entries(this.j.pending).filter(([, p]) => now - p.at >= ANSWER_TIMEOUT_MS).map(([id]) => id)
-    await this.expire(late, (p) => t(this.lang(), 'err.noAnswer', { bot: p.bot, minutes: String(Math.round(ANSWER_TIMEOUT_MS / 60_000)) }))
+    await this.expire(late, (p) => t(this.lang(), 'err.noAnswer', { bot: p.bot, minutes: String(Math.round(ANSWER_TIMEOUT_MS / 60_000)) }), true)
     if (this.j.held.some((h) => now - h.at >= HOLD_MS)) await this.commit((j) => this.pruneHeld(j), true)
     if (late.length) this.events.changed()
   }
