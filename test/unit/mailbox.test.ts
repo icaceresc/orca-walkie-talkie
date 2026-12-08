@@ -477,3 +477,37 @@ test('final V2 shutdown during a journal write starts no consuming check', async
   assert.equal(f.count('consume'), 0, 'left unread for the next start')
   assert.equal(journal().answers.Orion?.text, 'x')
 })
+
+test('1.2.3: a mailbox that disappears while a question waits: a new one asks it again and the answer arrives', async () => {
+  const { f, mailbox, answers, expired, journal } = setup()
+  await mailbox.load()
+  const id = await ask(mailbox, 'Orion', { subject: 'Hola', body: 'Una pregunta por voz' })
+  assert.equal(id, 'msg_1')
+  await tick()
+  f.cli.peekErrors.push(new FakeCliError('terminal_not_found')) // term_1 is gone (its workspace was removed)
+  f.timeout()
+  await tick(60)
+  assert.equal(f.sent.length, 2, 'asked again')
+  assert.deepEqual([f.sent[1].from, f.sent[1].bot, f.sent[1].subject, f.sent[1].body], ['term_2', 'Orion', 'Hola', 'Una pregunta por voz'])
+  assert.deepEqual(Object.keys(journal().pending), ['msg_2'])
+  assert.equal(journal().pending.msg_2.mailbox, 'term_2')
+  assert.equal(journal().pending.msg_2.resent, 1)
+  f.deliver('term_2', answerMail('msg_2', 'Orion', 'Respuesta'))
+  await tick(60)
+  assert.deepEqual(answers.map((a) => a.answer.text), ['Respuesta'])
+  assert.deepEqual(expired, [])
+  await mailbox.dispose()
+})
+
+test('1.2.3: a question that cannot be asked again (older journal, or already asked twice) is given up with the closed-mailbox reason', async () => {
+  const { f, mailbox, expired } = setup({
+    journal: { handle: 'term_old', pending: { msg_9: { bot: 'Orion', at: Date.now(), mailbox: 'term_old', chatMode: 'home', chatId: null } } }
+  })
+  await mailbox.load()
+  f.cli.peekErrors.push(new FakeCliError('terminal_handle_stale'))
+  f.timeout()
+  await tick(60)
+  assert.deepEqual(expired.map((e) => e.bot), ['Orion'])
+  assert.equal(f.sent.length, 0)
+  await mailbox.dispose()
+})
