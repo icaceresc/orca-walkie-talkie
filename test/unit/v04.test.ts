@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { forgetAvatarIndex, readAvatar } from '../../src/avatars.ts'
+import { forgetAvatarIndex, readAvatar, readLocalBots } from '../../src/avatars.ts'
 import { parseAsks, type Ask } from '../../src/bots.ts'
 import { ASK_POLL_MS, WalkieCore, type WalkieState, type Settings } from '../../src/core.ts'
 import { defaultVoiceFor, edgeVoice, VOICES, voiceFor } from '../../src/voices.ts'
@@ -134,6 +134,40 @@ test('1.2.5: a start with a slow Orca shows the last known bots and questions at
   await tick(40)
   assert.equal(t.core.state().bots.length, 2)
   await t.core.dispose()
+})
+
+test('1.2.7: the bots come from their own folders when `orca bot list` never answers, and the panel is not kept waiting', async () => {
+  const root = mkdtempSync(path.join(process.cwd(), 'scratch-bots-'))
+  try {
+    for (const [dir, meta] of [['punky', { id: 'p1', name: 'Punky' }], ['wall-e', { id: 'w1', name: 'WALL-E' }], ['broken', 'not json']] as const) {
+      mkdirSync(path.join(root, dir))
+      writeFileSync(path.join(root, dir, 'bot.json'), typeof meta === 'string' ? meta : JSON.stringify(meta))
+    }
+    mkdirSync(path.join(root, 'no-meta'))
+    assert.deepEqual((await readLocalBots(root)).map((b) => [b.name, b.id, b.paused]), [['Punky', 'p1', false], ['WALL-E', 'w1', false]])
+    assert.deepEqual(await readLocalBots(path.join(root, 'missing')), [])
+
+    const t = setup({ settings: { autoRead: false } })
+    const never = gate()
+    t.f.cli.listBots = async () => {
+      await never.promise // the command that takes a minute
+      return []
+    }
+    const again = new WalkieCore({ cli: t.f.cli, voice: t.voice, store: t.s.store, settings: { get: async () => ({}), set: async () => {} }, setTimer: t.t.setTimer, sleep: instantSleep, localBots: () => readLocalBots(root) })
+    const told: string[][] = []
+    again.onChange((s) => void told.push(s.bots.map((b) => b.name)))
+    await again.start({ background: true })
+    assert.deepEqual(told.find((l) => l.length), ['Punky', 'WALL-E'], 'the panel is told the known bots at once')
+    assert.deepEqual(again.state().bots.map((b) => b.name), ['Punky', 'WALL-E'])
+    assert.equal(again.state().selected, 'Punky')
+    never.open()
+    await tick(40)
+    assert.deepEqual(again.state().bots.map((b) => b.name), ['Punky', 'WALL-E'], 'an empty answer never wipes the known list')
+    await again.dispose()
+    await t.core.dispose()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('Cross accepts the recommended option: the answer goes to the item chat and is not offered again', async () => {

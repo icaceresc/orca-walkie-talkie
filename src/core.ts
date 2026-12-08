@@ -172,6 +172,8 @@ export type SettingsPort = { get(): Promise<Record<string, unknown>>; set(key: s
 
 export type CoreDeps = {
   cli: CliPort
+  /** The bots Orca keeps on this computer, read from their folders (no Orca command): the list at start until `bot list` answers. */
+  localBots?: () => Promise<Bot[]>
   voice: VoicePort
   store: StorePort
   settings: SettingsPort
@@ -357,6 +359,18 @@ export class WalkieCore {
         if (ask && typeof ask.eventId === 'string' && typeof ask.item === 'number' && Array.isArray(ask.decisions) && !this.answered.has(ask.eventId)) this.asks[bot] = ask
       }
     }
+    // Nothing known yet (a first start, or the command never answered): the bots' own folders, at once.
+    if (!this.bots.length && this.deps.localBots) {
+      try {
+        this.bots = await this.deps.localBots()
+        if (this.bots.length) this.log(`${this.bots.length} bots read from their folders`)
+      } catch (error) {
+        this.log(`bots folders unreadable: ${(error as Error).message}`)
+      }
+    }
+    this.pickDefault()
+    // Told at once: a panel that opened while the worker was starting shows what is known, not "No bots".
+    if (this.bots.length) this.changed()
     await this.mailbox.load()
     const bots = this.refreshBots().catch((error) => {
       this.log(`bot list failed: ${(error as Error).message}`)
@@ -504,14 +518,22 @@ export class WalkieCore {
   }
 
   async refreshBots(): Promise<WalkieState> {
-    this.bots = await this.deps.cli.listBots()
+    const listed = await this.deps.cli.listBots()
+    // An empty answer never wipes a list that is known.
+    if (listed.length || !this.bots.length) this.bots = listed
     this.saveLastKnown()
+    this.pickDefault()
+    return this.changed()
+  }
+
+  /** The selected bot is one of the known ones; else the first active one. */
+  private pickDefault(): void {
+    if (!this.bots.length) return // nothing known: what was selected stays until the bots are known
     const names = this.bots.map((b) => b.name)
     if (!this.selected || !names.includes(this.selected)) {
       this.selected = this.bots.find((b) => !b.paused)?.name ?? this.bots[0]?.name ?? null
       this.save('selected', this.selected)
     }
-    return this.changed()
   }
 
   /**
