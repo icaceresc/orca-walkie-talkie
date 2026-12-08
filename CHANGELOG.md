@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2
+
+The worker is ready at once, even when Orca is slow.
+
+- Fix: the worker waited for `orca bot list` before saying it was ready; with Orca's CLI taking over 10 seconds, Orca killed it three times and marked the plugin errored. The bot list now loads in the background (and is retried every 15 seconds if it fails).
+
 ## 1.2.1
 
 The logo is the HD vector everywhere, never a pixelated copy.

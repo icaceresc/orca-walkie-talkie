@@ -60,6 +60,21 @@ test('settings: defaults, and wrong values keep the default', () => {
   assert.deepEqual([s.chat, s.engine, s.rate, s.volume, s.voiceEs, s.autoRead], ['dedicated', 'edge', 20, 100, 'es-AR-ElenaNeural', false])
 })
 
+test('1.2.2: a background start does not wait for a slow bot list', async () => {
+  const t = setup()
+  const slow = gate()
+  const list = t.f.cli.listBots
+  t.f.cli.listBots = async () => {
+    await slow.promise
+    return list()
+  }
+  await t.core.start({ background: true }) // returns while the Orca CLI is still busy
+  assert.equal(t.core.state().selected, null)
+  slow.open()
+  await tick()
+  assert.equal(t.core.state().selected, 'Orion')
+})
+
 test('loads bots, selects the first active one and cycles skipping paused bots', async () => {
   const t = setup()
   await t.core.start()
