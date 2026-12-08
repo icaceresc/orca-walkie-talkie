@@ -5,7 +5,7 @@
 import type { OrcaWorkerApi, PanelsApi } from 'orca/worker'
 import './protocol.ts'
 import { OrcaCli, createRunner } from './bots.ts'
-import { readAvatar, type AvatarInfo } from './avatars.ts'
+import { readAvatar, readLocalBots, type AvatarInfo } from './avatars.ts'
 import { WalkieCore, type CoreDeps, type WalkieState } from './core.ts'
 import { GlobalHotkey, Layer, type HotkeyAction, type HotkeyPress, type ScreenBounds } from './hotkey.ts'
 import { DualSensePad, FeedbackTracker, gainOf, type PadButton, type PadOutputs, type PadPort } from './pad.ts'
@@ -148,7 +148,11 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
 
     panels.handle('state.get', () => c.state())
     panels.handle('ui.locale', ({ locale }) => c.setLocale(String(locale ?? '')))
-    panels.handle('bots.refresh', () => c.refreshBots())
+    // Never makes the panel wait for the Orca command (it can take a minute): the list fills in when it answers.
+    panels.handle('bots.refresh', () => {
+      void c.refreshBots().catch((error) => orca.log(`bot list failed: ${(error as Error).message}`))
+      return c.state()
+    })
     panels.handle('draft.set', ({ text, revision }) => {
       c.setDraft(String(text ?? ''), Number(revision))
       return { ok: true as const }
@@ -751,6 +755,7 @@ const activate = createActivate((orca, notice) => {
   const speaker = new Speaker({ log })
   return {
     importFile: IMPORT_FILE,
+    localBots: () => readLocalBots(),
     stt: process.platform === 'win32' ? new LocalStt({ log }) : undefined,
     avatar: (name) => readAvatar(name),
     pad:

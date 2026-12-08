@@ -21,6 +21,7 @@ commits: authorized
 - [x] 1.2.4: a long wait ends quietly (6 h, no "No answer" error): `ANSWER_TIMEOUT_MS`, `expired(..., quiet)`.
 - [x] 1.2.5: every bot's open questions are read (round robin, two per poll), the bot list is refreshed every five minutes, and the last known bots and questions are saved so a slow Orca does not leave the panel empty.
 - [x] 1.2.6: the pad lock is off by default and, when on, hides only a pad that hangs off DSX's ViGEm virtual hub (`viGEmConfirm`, checked live: the virtual pad is confirmed, a DualSense and an unknown path are not); a real Xbox 360 pad has the same ids and is never hidden.
+- [x] 1.2.7: the bots are read from `~/.orca/bots/*/bot.json` at start (`readLocalBots`), kept as last known, and `bot list` only updates them; the panel is told the bots at once and re-asks while it has none. Cause measured by Punky: `orca bot list` takes 60 s because a paired server (ws://127.0.0.1:62083) does not answer; that is Orca configuration, not touched.
 - [x] Single initial commit tagged `v1.0.0`, GitHub release, topic `orca-plugin` (the catalog lists a public repo that has the topic and a `vX.Y.Z` tag, no form)
 
 The catalog listing itself is automatic and outside this plan: check

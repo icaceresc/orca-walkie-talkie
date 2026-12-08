@@ -689,6 +689,11 @@ document.addEventListener('visibilitychange', reportVisible)
 setInterval(reportVisible, VISIBLE_PING_MS)
 
 paintStatic()
+// The worker pushes every change, but a panel that missed the first push (or opened while the worker was busy)
+// must not stay on "No bots": until it has bots it asks for the state again.
+setInterval(() => {
+  if (!state || !state.bots.length) void call('state.get')
+}, 4_000)
 void (async () => {
   // Tell the worker Orca's language (it keeps it for the status bar and its messages), then ask for the state.
   await call('ui.locale', { locale: orca.locale ?? '' })

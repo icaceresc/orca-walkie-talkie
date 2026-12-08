@@ -83,6 +83,19 @@ export function forgetAvatarIndex(): void {
   indexes.clear()
 }
 
+/**
+ * The bots Orca keeps on this computer, read from their folders (name and id from each `bot.json`):
+ * a list that needs no Orca command, for when `orca bot list` is slow or does not answer. Whether a
+ * bot is paused and what it is for are not in the folder; the command fills those in when it answers.
+ */
+export async function readLocalBots(root = botsRoot()): Promise<{ name: string; id: string; paused: boolean; specialty: string }[]> {
+  indexes.delete(root)
+  const found = [...(await indexOf(root)).values()]
+  return found
+    .map(({ meta }) => ({ name: String(meta.name), id: typeof meta.id === 'string' && meta.id ? meta.id : String(meta.name), paused: false, specialty: '' }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
 /** The avatar of the bot called `name`; nothing found gives `{ color: null, image: null }`. */
 export async function readAvatar(name: string, root = botsRoot()): Promise<AvatarInfo> {
   const found = (await indexOf(root)).get(name.toLowerCase())

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.7
+
+The bots never depend on `orca bot list`.
+
+- Fix: when `orca bot list` took a minute or never answered (a paired Orca server that does not respond), the panel said "No bots". The bots are now read at start from their own folders (`~/.orca/bots/<name>/bot.json`), the last good list is kept on disk, and `orca bot list` only completes or updates it in the background (an empty answer never wipes a known list).
+- Fix: the worker tells the panel the known bots at once, the panel asks for the state again every four seconds while it has none, and its refresh request no longer waits for the Orca command.
+
 ## 1.2.6
 
 HidHide is safe by default: a real Xbox controller is never hidden.
