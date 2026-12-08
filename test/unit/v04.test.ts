@@ -99,6 +99,43 @@ test('a question of the selected bot shows in the state, is read aloud once and 
   await t.core.dispose()
 })
 
+test('1.2.5: the questions of every bot are listed, not just the selected one, and a failed read keeps the last known', async () => {
+  const t = setup({ settings: { autoRead: false } })
+  t.f.cli.asks.Atlas = [ask({ bot: 'Atlas', item: 9 })]
+  await t.core.start()
+  await tick()
+  assert.equal(t.core.state().selected, 'Orion')
+  // Atlas is read on the first polls (two other bots per poll), without selecting it.
+  t.t.fire(ASK_POLL_MS)
+  await tick(40)
+  assert.equal(t.core.state().bots.find((b) => b.name === 'Atlas')?.asking, true)
+  assert.equal(t.core.state().bots.find((b) => b.name === 'Sleepy')?.asking, false, 'a paused bot is not polled')
+  assert.equal(t.f.count('bot asks Sleepy'), 0)
+  // Orca is slow or failing: the question stays shown.
+  t.f.cli.asksError = new FakeCliError('timeout')
+  t.t.fire(ASK_POLL_MS)
+  await tick(40)
+  assert.equal(t.core.state().bots.find((b) => b.name === 'Atlas')?.asking, true)
+  await t.core.dispose()
+})
+
+test('1.2.5: a start with a slow Orca shows the last known bots and questions at once', async () => {
+  const known = { bots: [{ name: 'Orion', id: '1', paused: false, specialty: 'x' }, { name: 'Atlas', id: '3', paused: false, specialty: 'y' }], asks: { Atlas: ask({ bot: 'Atlas', item: 9 }) } }
+  const t = setup({ settings: { autoRead: false }, storage: { selected: 'Orion', lastKnown: known } })
+  const slow = gate()
+  t.f.cli.listBots = async () => {
+    await slow.promise
+    return known.bots
+  }
+  await t.core.start({ background: true }) // ready now, Orca still answering
+  const state = t.core.state()
+  assert.deepEqual(state.bots.map((b) => [b.name, b.asking]), [['Orion', false], ['Atlas', true]])
+  slow.open()
+  await tick(40)
+  assert.equal(t.core.state().bots.length, 2)
+  await t.core.dispose()
+})
+
 test('Cross accepts the recommended option: the answer goes to the item chat and is not offered again', async () => {
   const t = setup({ settings: { autoRead: false, spokenHint: false } })
   t.f.cli.asks.Orion = [ask()]

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.5
+
+The open questions of every bot show up and survive a slow Orca.
+
+- Fix: only the selected bot's questions ("Needs you") were read, so another bot's question showed only after selecting it. Each poll now also reads two of the other bots in turn (paused bots are skipped), and the bot list is read again every five minutes.
+- A read that fails or is slow keeps what was known, and the last known bots and questions are saved, so the panel shows them at once on the next start while Orca answers.
+
 ## 1.2.4
 
 A long wait is not an error.
