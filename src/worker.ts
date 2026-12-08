@@ -728,7 +728,8 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       })
       if (taken) await c.reloadSettings()
     }
-    await c.start()
+    // Ready first: the bot list comes from the Orca CLI, which can be slow, and fills in when it answers.
+    await c.start({ background: true })
   }
 }
 

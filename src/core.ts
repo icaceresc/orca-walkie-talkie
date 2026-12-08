@@ -187,6 +187,7 @@ export type CoreDeps = {
 const FOCUS_TTL_MS = 10_000
 /** How often the selected bot is asked whether it has an open question for its owner. */
 export const ASK_POLL_MS = 20_000
+const BOTS_RETRY_MS = 15_000
 /** Answers that arrive while the owner dictates wait their turn; this many at most. */
 const DEFERRED_MAX = 5
 /** Answered questions remembered (by event id) so a restart does not offer them again. */
@@ -254,6 +255,7 @@ export class WalkieCore {
   /** Answers that arrived while the owner dictated: read, with the then-current naming, afterwards. */
   private deferredAnswers: { bot: string; text: string }[] = []
   private pollTimer: Timer | null = null
+  private botsTimer: Timer | null = null
   private readonly setTimer: (fn: () => void, ms: number) => Timer
   private readonly mailbox: Mailbox
   private readonly changeListeners = new Set<(state: WalkieState) => void>()
@@ -315,8 +317,11 @@ export class WalkieCore {
 
   // ---------------------------------------------------------------- lifecycle
 
-  /** Loads what must survive restarts, resumes waiting for pending answers, lists the bots. */
-  async start(): Promise<void> {
+  /**
+   * Loads what must survive restarts, resumes waiting for pending answers, lists the bots. `background` lets the worker signal ready without
+   * waiting for the Orca CLI (it can take a minute when Orca is busy; the list fills in when it answers).
+   */
+  async start(options: { background?: boolean } = {}): Promise<void> {
     await this.reloadSettings()
     const get = async <T>(key: string, fallback: T): Promise<T> => {
       try {
@@ -335,8 +340,24 @@ export class WalkieCore {
     const answered = await get<unknown>('answeredAsks', [])
     this.answered = new Set(Array.isArray(answered) ? answered.filter((x): x is string => typeof x === 'string') : [])
     await this.mailbox.load()
-    await this.refreshBots().catch((error) => this.log(`bot list failed: ${(error as Error).message}`))
-    void this.pollAsks()
+    const bots = this.refreshBots().catch((error) => {
+      this.log(`bot list failed: ${(error as Error).message}`)
+      if (options.background) this.retryBots()
+    })
+    // The selected bot's question is read once the list is known (it may name the selected bot).
+    if (options.background) void bots.then(() => this.pollAsks())
+    else {
+      await bots
+      void this.pollAsks()
+    }
+  }
+
+  /** The first bot list failed (Orca busy): try again every BOTS_RETRY_MS until it works. */
+  private retryBots(): void {
+    if (this.disposed) return
+    this.botsTimer = this.setTimer(() => {
+      this.refreshBots().catch(() => this.retryBots())
+    }, BOTS_RETRY_MS)
   }
 
   /** Reads the selected bot's open question now and again every ASK_POLL_MS. */
@@ -353,6 +374,7 @@ export class WalkieCore {
   /** Stops speech, waiting and the helper. Pending questions stay journaled with their mailbox. */
   async dispose(): Promise<void> {
     this.pollTimer?.cancel()
+    this.botsTimer?.cancel()
     this.speechGen++
     this.deps.voice.stop()
     this.deps.voice.dispose?.()

@@ -1,11 +1,23 @@
 // The Orca adapter (src/worker.ts) over Orca's mock host (`orca plugin test`): commands, panel
 // requests and posts, status bar, storage and settings. The CLI and the voice are fakes.
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, mockHost, mountWorker as mountRaw, test } from 'orca/testing'
 import { OrcaCli, type RunOptions, type RunResult } from '../../src/bots.ts'
 import type { WalkieState, SendOutcome } from '../../src/protocol.ts'
 import type { HotkeyPress } from '../../src/hotkey.ts'
 import { createActivate, deactivate, findWorkspace, type WorkerDeps } from '../../src/worker.ts'
 import type { PadPress } from '../../src/pad.ts'
+
+/** The worker is ready before the bot list is (it loads in the background): wait for the list, as a person would. */
+const mount = async (...args: Parameters<typeof mountRaw>) => {
+  const worker = await mountRaw(...args)
+  for (let i = 0; i < 100; i++) {
+    const state = (await worker.request('state.get')) as WalkieState
+    if (state.bots.length) break
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  await new Promise((resolve) => setTimeout(resolve, 30)) // the first question read follows the list
+  return worker
+}
 
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 
@@ -77,7 +89,7 @@ type SendResult = { outcome: SendOutcome; state: WalkieState }
 
 test('panel requests and commands reach the core; state goes to panels and the status bar', async () => {
   const t = setup()
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   let state = (await worker.request('state.get')) as WalkieState
   assert.equal(state.selected, 'Orion')
   assert.equal(await worker.command('nextBot'), 'Atlas')
@@ -99,7 +111,7 @@ test('panel requests and commands reach the core; state goes to panels and the s
 
 test('V5 the shortcut sends what the box shows: the panel syncs every edit with its revision', async () => {
   const t = setup()
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   await worker.request('draft.set', { text: 'H', revision: 1 })
   await worker.request('draft.set', { text: 'Hola', revision: 2 })
   assert.equal(await worker.command('send'), 'Waiting for Orion…')
@@ -111,7 +123,7 @@ test('V5 the shortcut sends what the box shows: the panel syncs every edit with 
 
 test('V5 one press reaching both paths sends once: the second finds the lock or an empty draft', async () => {
   const t = setup()
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   await worker.request('draft.set', { text: 'Hola', revision: 3 })
   const release = t.holdSends()
   const fromPanel = worker.request('send', { text: 'Hola', revision: 3 })
@@ -126,7 +138,7 @@ test('V5 one press reaching both paths sends once: the second finds the lock or 
 
 test('V5 text typed while sending stays: only the sent revision is cleared', async () => {
   const t = setup()
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const release = t.holdSends()
   const sending = worker.request('send', { text: 'Primero', revision: 1 })
   await new Promise((r) => setTimeout(r, 10))
@@ -138,7 +150,7 @@ test('V5 text typed while sending stays: only the sent revision is cleared', asy
 
 test('V5 talk, listen and bot switching run once per press within 300 ms', async () => {
   const t = setup()
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   await worker.request('bot.step', { delta: 1 })
   assert.match(String(await worker.command('nextBot')), /repeated press ignored/)
   assert.equal(((await worker.request('state.get')) as WalkieState).selected, 'Atlas')
@@ -149,7 +161,7 @@ test('V5 talk, listen and bot switching run once per press within 300 ms', async
 
 test('V4 talk opens the panel and asks it to focus the box; nothing presses keys', async () => {
   const t = setup()
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   assert.equal(await worker.command('talk'), 'Walkie Talkie for Orca: panel shown; now press Win+H to dictate.')
   assert.ok(t.calls.some((c) => c.join(' ') === 'plugin open local.walkie --panel walkie --json'))
   const focus = worker.posts.find((p) => p.event === 'focus')?.payload as { at: number }
@@ -161,7 +173,7 @@ test('V4 talk opens the panel and asks it to focus the box; nothing presses keys
 test('Talk with the helper: focus confirmed, Win+H on; Talk again: Win+H off, then the box is sent', async () => {
   let dictates = 0
   const t = setup(() => ({ front: async () => true, dictate: async () => (++dictates, true), dispose: () => {} }))
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const talking = worker.command('talk')
   await new Promise((r) => setTimeout(r, 20))
   assert.equal(dictates, 0, 'no Win+H before the box has focus')
@@ -182,7 +194,7 @@ test('Talk with the helper: focus confirmed, Win+H on; Talk again: Win+H off, th
 test('Talk with the helper: a box that cannot take focus never gets Win+H', async () => {
   let dictates = 0
   const t = setup(() => ({ front: async () => true, dictate: async () => (++dictates, true), dispose: () => {} }))
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const talking = worker.command('talk')
   await new Promise((r) => setTimeout(r, 20))
   await worker.request('focus.done', { focused: false })
@@ -206,7 +218,7 @@ test('A the mailbox opens in the focused workspace only if it is local, else the
       }
     })
     let found: string | null = 'unset'
-    await mountWorker({ default: (orca) => void findWorkspace(orca).then((w) => (found = w)) }, { host })
+    await mountRaw({ default: (orca) => void findWorkspace(orca).then((w) => (found = w)) }, { host })
     await new Promise((r) => setTimeout(r, 10))
     return found
   }
@@ -217,7 +229,7 @@ test('A the mailbox opens in the focused workspace only if it is local, else the
 
 test('final V5 the shortcut and the panel never send one revision twice', async () => {
   const t = setup()
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   await worker.request('draft.set', { text: 'Hola', revision: 5 })
   assert.equal(await worker.command('send'), 'Waiting for Orion…')
   const late = (await worker.request('send', { text: 'Hola', revision: 5 })) as SendResult
@@ -237,7 +249,7 @@ test('the global key (F13) from the game brings Orca forward with the panel; fro
     press = onPress
     return { front: async (hwnd) => (fronted.push(hwnd), true), dispose: () => void (disposed = true) }
   })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const settle = () => new Promise((r) => setTimeout(r, 20))
   press({ action: 'open', foreground: '4242', orcaFront: false })
   await settle()
@@ -265,7 +277,7 @@ test('F14-F18 act with Orca in front, are ignored otherwise, and Orca gets no in
     press = onPress
     return { front: async () => true, dispose: () => {} }
   })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const settle = () => new Promise((r) => setTimeout(r, 20))
   const state = async () => (await worker.request('state.get')) as WalkieState
   assert.equal((await state()).selected, 'Orion')
@@ -315,7 +327,7 @@ test('DualSense directo: buttons run the F-key actions once, the touchpad presse
     })
   )
   // Setting padFeedback "vibration": the light stays out of it.
-  const worker = await mountWorker(t.main, { host: mockHost({ settings: { padFeedback: 'vibration' } }) })
+  const worker = await mount(t.main, { host: mockHost({ settings: { padFeedback: 'vibration' } }) })
   const settle = () => new Promise((r) => setTimeout(r, 20))
   const state = async () => (await worker.request('state.get')) as WalkieState
 
@@ -392,7 +404,7 @@ function fakeStt(transcript = 'Hola Orion, ¿cómo va el avatar?', stopGate: Pro
 test('Local Talk: records without focus or keys; level and partial reach the panel; Triangle keeps the text without sending', async () => {
   const f = fakeStt()
   const t = setup(undefined, f.stt)
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   assert.match(String(await worker.command('talk')), /listening \(local transcription\)/)
   assert.match(f.calls[0], /^start auto \[Orion, Atlas\]$/)
   assert.deepEqual(worker.posts.filter((p) => p.event === 'listening').map((p) => p.payload), [{ on: true, local: true }])
@@ -413,7 +425,7 @@ test('Local Talk: Talk again or Send stops, transcribes into the box and sends o
   for (const ending of ['talk', 'send']) {
     const f = fakeStt('Dibujame un avatar nuevo.')
     const t = setup(undefined, f.stt)
-    const worker = await mountWorker(t.main, { host: t.host })
+    const worker = await mount(t.main, { host: t.host })
     await worker.command('talk')
     await new Promise((r) => setTimeout(r, 310))
     await worker.command(ending)
@@ -427,7 +439,7 @@ test('Local Talk: Talk again or Send stops, transcribes into the box and sends o
 test('Local Talk: an empty recording says so and Send with nothing to send says so', async () => {
   const f = fakeStt('')
   const t = setup(undefined, f.stt)
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   await worker.command('talk')
   await new Promise((r) => setTimeout(r, 310))
   await worker.command('talk')
@@ -440,7 +452,7 @@ test('Local Talk: the dictation setting "windows" keeps the Win+H route; the ope
   const f = fakeStt()
   let press: (p: HotkeyPress) => void = () => {}
   const t = setup((onPress) => ((press = onPress), { front: async () => true, dictate: async () => true, dispose: () => {} }), f.stt)
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   press({ action: 'open', foreground: '0', orcaFront: false })
   await new Promise((r) => setTimeout(r, 20))
   assert.ok(f.calls.includes('warm'))
@@ -451,7 +463,7 @@ test('Cancel (F19) while recording: the audio is discarded, nothing is transcrib
   const f = fakeStt()
   let press!: (p: HotkeyPress) => void
   const t = setup((onPress) => ((press = onPress), { front: async () => true, dispose: () => {} }), f.stt)
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const settle = () => new Promise((r) => setTimeout(r, 20))
   await worker.request('draft.set', { text: 'Antes.', revision: 1 })
   await worker.command('talk')
@@ -486,7 +498,7 @@ test('Cancel while the voice model is still loading: the recording never starts'
     return realStart(o)
   }
   const t = setup(undefined, f.stt)
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const talking = worker.command('talk')
   await new Promise((r) => setTimeout(r, 20))
   await new Promise((r) => setTimeout(r, 300))
@@ -501,7 +513,7 @@ test('Cancel while the voice model is still loading: the recording never starts'
 test('Cancel with Windows voice typing: Win+H off and the typed text deleted', async () => {
   let dictates = 0
   const t = setup(() => ({ front: async () => true, dictate: async () => (++dictates, true), dispose: () => {} }))
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const talking = worker.command('talk')
   await new Promise((r) => setTimeout(r, 20))
   await worker.request('focus.done', { focused: true })
@@ -530,7 +542,7 @@ const needsYou = (over: Record<string, unknown> = {}) => ({
 
 test('Cross (send) with a bot question and an empty box accepts the marked option; with words in the box it answers with them', async () => {
   const t = setup(undefined, undefined, { items: [needsYou()] })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   assert.equal(((await worker.request('state.get')) as WalkieState).ask?.item, 7)
   assert.equal(await worker.command('send'), "Answered Orion's question.")
   const send = t.calls.find((c) => c[1] === 'send')!
@@ -540,7 +552,7 @@ test('Cross (send) with a bot question and an empty box accepts the marked optio
 
   // Words in the box win over the marked option: they answer the question, in its chat, with its context.
   const u = setup(undefined, undefined, { items: [needsYou()] })
-  const w2 = await mountWorker(u.main, { host: u.host })
+  const w2 = await mount(u.main, { host: u.host })
   await w2.request('draft.set', { text: 'Mejor la verde', revision: 1 })
   await w2.command('send')
   const sent = u.calls.find((c) => c[1] === 'send')!
@@ -552,7 +564,7 @@ test('Cross (send) with a bot question and an empty box accepts the marked optio
 
 test('the panel can accept or choose an option, pick a voice and ask for an avatar', async () => {
   const t = setup(undefined, undefined, { items: [needsYou()], avatar: async (name) => ({ color: '#c9b8e8', image: `data:image/png;base64,${name}` }) })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   assert.deepEqual(await worker.request('avatar.get', { name: 'Orion' }), { color: '#c9b8e8', image: 'data:image/png;base64,Orion' })
   const voiced = (await worker.request('voice.set', { bot: 'Orion', voice: 'es-MX-DaliaNeural' })) as WalkieState
   assert.equal(voiced.bots.find((b) => b.name === 'Orion')?.voice, 'es-MX-DaliaNeural')
@@ -562,7 +574,7 @@ test('the panel can accept or choose an option, pick a voice and ask for an avat
   assert.equal(t.sends(), 1)
   await worker.deactivate()
   const bare = setup()
-  const w3 = await mountWorker(bare.main, { host: bare.host })
+  const w3 = await mount(bare.main, { host: bare.host })
   assert.deepEqual(await w3.request('avatar.get', { name: 'Orion' }), { color: null, image: null }, 'no avatar source: the initial is drawn')
   await w3.deactivate()
 })
@@ -570,7 +582,7 @@ test('the panel can accept or choose an option, pick a voice and ask for an avat
 test('Talk cuts the reading at once and nothing is read until the message is sent; Cancel gives the voice back', async () => {
   const f = fakeStt('Dibujame un avatar nuevo.')
   const t = setup(undefined, f.stt)
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const before = t.stops.count
   await worker.command('talk')
   assert.ok(t.stops.count > before, 'the voice is stopped as recording starts')
@@ -581,7 +593,7 @@ test('Talk cuts the reading at once and nothing is read until the message is sen
 
   const g = fakeStt()
   const u = setup(undefined, g.stt)
-  const w2 = await mountWorker(u.main, { host: u.host })
+  const w2 = await mount(u.main, { host: u.host })
   await w2.command('talk')
   await new Promise((r) => setTimeout(r, 310))
   await w2.command('cancel')
@@ -593,7 +605,7 @@ test('review 3: a Cross while the recording is being transcribed does not answer
   let open!: () => void
   const f = fakeStt('Mejor la verde.', new Promise<void>((r) => (open = r)))
   const t = setup(undefined, f.stt, { items: [needsYou()] })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   await worker.command('talk')
   await new Promise((r) => setTimeout(r, 310))
   const finishing = worker.command('talk') // Square again: stop, transcribe, send
@@ -610,7 +622,7 @@ test('review 3: a Cross while the recording is being transcribed does not answer
 test('review 4: a dictated send refused as busy still gives the voice back', async () => {
   const f = fakeStt('Segundo mensaje.')
   const t = setup(undefined, f.stt)
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   await worker.request('draft.set', { text: 'Primero', revision: 1 })
   const release = t.holdSends()
   const first = worker.request('send', { text: 'Primero', revision: 1 })
@@ -629,7 +641,7 @@ test('review 4: a dictated send refused as busy still gives the voice back', asy
 test('review 9: avatar.get answers only for bots Orca lists (a name is never a path)', async () => {
   const asked: string[] = []
   const t = setup(undefined, undefined, { avatar: async (name) => (asked.push(name), { color: null, image: 'data:image/png;base64,x' }) })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   assert.deepEqual(await worker.request('avatar.get', { name: '../../secrets' }), { color: null, image: null })
   assert.deepEqual(asked, [])
   await worker.request('avatar.get', { name: 'Atlas' })
@@ -649,7 +661,7 @@ test('the controller says "accepted" when Cross answers a bot\'s question', asyn
       dispose: () => {}
     })
   })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   assert.equal(await worker.command('send'), "Answered Orion's question.")
   assert.ok(feedback.includes('accepted'), feedback.join(','))
   await worker.deactivate()
@@ -664,7 +676,7 @@ test('review 6: Cross while the microphone is still opening does not answer the 
     return realStart(o)
   }
   const t = setup(undefined, f.stt, { items: [needsYou()] })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const talking = worker.command('talk')
   await new Promise((r) => setTimeout(r, 320))
   assert.equal(await worker.command('send'), 'Walkie Talkie for Orca: still finishing the message.')
@@ -686,7 +698,7 @@ test('review 4: the touchpad read directly and DSX\'s own F13 are one press, whi
     undefined,
     { pad: () => ({ available: () => true, onPress: (l) => void (button = l), feedback: () => {}, tap: (k) => void taps.push(k), dispose: () => {} }) }
   )
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   // DSX's F13 first, then the controller's own touchpad press: no second key.
   key({ action: 'open', foreground: '1', orcaFront: false })
   await new Promise((r) => setTimeout(r, 20))
@@ -718,7 +730,7 @@ test('0.5.0 pad: a spoken turn goes blue -> cyan (transcribing) -> purple (think
   const f = fakeStt('Dibujame un avatar nuevo.')
   const r = padRecorder()
   const t = setup(undefined, f.stt, r.pad)
-  const worker = await mountWorker(t.main, { host: mockHost({ settings: { padFeedback: 'full' } }) })
+  const worker = await mount(t.main, { host: mockHost({ settings: { padFeedback: 'full' } }) })
   const settle = (ms = 30) => new Promise((res) => setTimeout(res, ms))
   r.press('square')
   await settle(330)
@@ -734,7 +746,7 @@ test('0.5.0 pad: Triangle keeps the text: the cyan is let go, or purple returns 
   const f = fakeStt('Dibujame un avatar nuevo.')
   const r = padRecorder()
   const t = setup(undefined, f.stt, r.pad)
-  const worker = await mountWorker(t.main, { host: mockHost({ settings: { padFeedback: 'full' } }) })
+  const worker = await mount(t.main, { host: mockHost({ settings: { padFeedback: 'full' } }) })
   const settle = (ms = 30) => new Promise((res) => setTimeout(res, ms))
   r.press('square')
   await settle(330)
@@ -761,7 +773,7 @@ test('0.5.0 pad: an empty recording, an empty Cross and a pointless Circle say "
   const f = fakeStt('')
   const r = padRecorder()
   const t = setup(undefined, f.stt, r.pad)
-  const worker = await mountWorker(t.main, { host: mockHost({ settings: { padFeedback: 'full' } }) })
+  const worker = await mount(t.main, { host: mockHost({ settings: { padFeedback: 'full' } }) })
   const settle = (ms = 30) => new Promise((res) => setTimeout(res, ms))
   r.press('cross')
   await settle()
@@ -787,7 +799,7 @@ test('0.5.0 pad: a tick or a "no" never wipes the colour of a recording in progr
   const f = fakeStt()
   const r = padRecorder()
   const t = setup(undefined, f.stt, r.pad)
-  const worker = await mountWorker(t.main, { host: mockHost({ settings: { padFeedback: 'full' } }) })
+  const worker = await mount(t.main, { host: mockHost({ settings: { padFeedback: 'full' } }) })
   const settle = (ms = 30) => new Promise((res) => setTimeout(res, ms))
   r.press('square')
   await settle(330)
@@ -807,7 +819,7 @@ test('0.5.0 review: while the recording is turned into words, Circle and Square 
   const f = fakeStt('Dibujame un avatar nuevo.', new Promise<void>((r) => (open = r)))
   const r = padRecorder()
   const t = setup(undefined, f.stt, r.pad)
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   await worker.command('talk')
   await new Promise((res) => setTimeout(res, 310))
   const finishing = worker.command('talk') // Square again: stop, transcribe, send
@@ -825,7 +837,7 @@ test('0.5.0 review: while the recording is turned into words, Circle and Square 
 test('0.5.0 review: switching bot while a message goes out to another one does not flash the controller', async () => {
   const r = padRecorder()
   const t = setup(undefined, undefined, r.pad)
-  const worker = await mountWorker(t.main, { host: mockHost({ settings: { padFeedback: 'full' } }) })
+  const worker = await mount(t.main, { host: mockHost({ settings: { padFeedback: 'full' } }) })
   const settle = (ms = 30) => new Promise((res) => setTimeout(res, ms))
   await worker.request('draft.set', { text: 'Hola', revision: 1 })
   r.press('cross')
@@ -847,7 +859,7 @@ test('0.5.1 pad: the vibration strength setting reaches the controller (default 
       tap: () => {},
       dispose: () => {}
     }))
-    const worker = await mountWorker(t.main, { host: mockHost({ settings: { padFeedback: 'both', ...(setting ? { padIntensity: setting } : {}) } }) })
+    const worker = await mount(t.main, { host: mockHost({ settings: { padFeedback: 'both', ...(setting ? { padIntensity: setting } : {}) } }) })
     await new Promise((r) => setTimeout(r, 30))
     await worker.request('draft.set', { text: 'Hola', revision: 1 })
     await worker.command('send')
@@ -860,7 +872,7 @@ test('0.5.1 pad: the vibration strength setting reaches the controller (default 
 
 test('1.0.2 language: the panel reports Orca\'s language; the status bar, the command answers and the state follow it, and the setting forces one', async () => {
   const t = setup()
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   let state = (await worker.request('state.get')) as WalkieState
   assert.equal(state.lang, 'en', 'English until a panel reports Orca\'s language')
   state = (await worker.request('ui.locale', { locale: 'es-AR' })) as WalkieState
@@ -878,7 +890,7 @@ test('1.0.2 language: the panel reports Orca\'s language; the status bar, the co
 
   // The forced language wins over Orca's.
   const forced = setup()
-  const w2 = await mountWorker(forced.main, { host: mockHost({ settings: { volume: 15, language: 'en' } }) })
+  const w2 = await mount(forced.main, { host: mockHost({ settings: { volume: 15, language: 'en' } }) })
   const s2 = (await w2.request('ui.locale', { locale: 'es-AR' })) as WalkieState
   assert.equal(s2.lang, 'en')
   assert.equal(await w2.command('toggleAutoRead'), 'Auto-read off')
@@ -923,7 +935,7 @@ test('1.1 overlay: F13 from the game opens it over the game (Orca stays where it
     undefined,
     { overlay: ov.make }
   )
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const settle = () => new Promise((r) => setTimeout(r, 20))
   press({ action: 'open', foreground: '4242', orcaFront: false })
   await settle()
@@ -949,7 +961,7 @@ test('1.1 overlay: F13 from the game opens it over the game (Orca stays where it
     undefined,
     { overlay: off.make }
   )
-  const w2 = await mountWorker(t2.main, { host: mockHost({ settings: { volume: 15, overlay: 'off' } }) })
+  const w2 = await mount(t2.main, { host: mockHost({ settings: { volume: 15, overlay: 'off' } }) })
   press2({ action: 'open', foreground: '4242', orcaFront: false })
   await settle()
   assert.deepEqual(off.log, [])
@@ -982,7 +994,7 @@ test('1.2.0 pad lock: the controller is hidden from the game only while the over
     undefined,
     { overlay: ov.make, padLock: lock.make }
   )
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const settle = () => new Promise((r) => setTimeout(r, 20))
   assert.deepEqual(lock.log, ['recover'], 'a start undoes what an earlier run left hidden')
   press({ action: 'open', foreground: '4242', orcaFront: false })
@@ -1009,7 +1021,7 @@ test('1.2.0 pad lock: the controller is hidden from the game only while the over
     undefined,
     { overlay: ov2.make, padLock: lock2.make }
   )
-  const w2 = await mountWorker(t2.main, { host: mockHost({ settings: { volume: 15, overlayPadLock: 'off' } }) })
+  const w2 = await mount(t2.main, { host: mockHost({ settings: { volume: 15, overlayPadLock: 'off' } }) })
   press2({ action: 'open', foreground: '4242', orcaFront: false })
   await settle()
   assert.ok(!lock2.log.includes('engage'), 'the setting leaves the controller to the game')
@@ -1026,7 +1038,7 @@ test('1.2.0 pad lock: the controller is hidden from the game only while the over
     undefined,
     { overlay: ov3.make, padLock: lock3.make }
   )
-  const w3 = await mountWorker(t3.main, { host: t3.host })
+  const w3 = await mount(t3.main, { host: t3.host })
   press3({ action: 'open', foreground: '4242', orcaFront: false })
   await settle()
   assert.ok(!lock3.log.includes('engage'), 'no overlay, nothing hidden')
@@ -1044,7 +1056,7 @@ test('1.1 overlay: while it is open the keys and buttons act with the game in fr
     undefined,
     { overlay: ov.make }
   )
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const settle = () => new Promise((r) => setTimeout(r, 20))
   const state = async () => (await worker.request('state.get')) as WalkieState
   press({ action: 'nextBot', foreground: '4242', orcaFront: false })
@@ -1078,7 +1090,7 @@ test('1.1 overlay: if it cannot open, the key brings Orca forward as before; Tal
     undefined,
     { overlay: ov.make }
   )
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const settle = () => new Promise((r) => setTimeout(r, 30))
   press({ action: 'open', foreground: '4242', orcaFront: false })
   await settle()
@@ -1113,7 +1125,7 @@ test('1.2.0 D-pad: it moves on a question only while the panel is open (or the o
     items: [twoQuestions()],
     pad: () => ({ available: () => true, onPress: (listener) => void (button = listener), feedback: (kind) => void feedback.push(kind), tap: () => {}, dispose: () => {} })
   })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   const settle = () => new Promise((r) => setTimeout(r, 20))
   const ask = async () => ((await worker.request('state.get')) as WalkieState).ask!
 
@@ -1150,7 +1162,7 @@ test('1.2.0 D-pad: with no question open it does nothing, and the panel requests
     items: [],
     pad: () => ({ available: () => true, onPress: (listener) => void (button = listener), feedback: () => {}, tap: () => {}, dispose: () => {} })
   })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   await worker.request('ui.visible', { visible: true })
   button({ button: 'down', foreground: '99', orcaFront: true })
   await new Promise((r) => setTimeout(r, 20))
@@ -1158,7 +1170,7 @@ test('1.2.0 D-pad: with no question open it does nothing, and the panel requests
   await worker.deactivate()
 
   const u = setup(undefined, undefined, { items: [twoQuestions()] })
-  const w2 = await mountWorker(u.main, { host: u.host })
+  const w2 = await mount(u.main, { host: u.host })
   const ask = async () => ((await w2.request('state.get')) as WalkieState).ask!
   assert.equal(((await w2.request('ask.move', { direction: 'right' })) as WalkieState).ask!.current, 1)
   assert.equal(((await w2.request('ask.goto', { index: 0 })) as WalkieState).ask!.current, 0)
@@ -1176,7 +1188,7 @@ test('1.2.0 D-pad: with no question open it does nothing, and the panel requests
 
 test('1.2.0: Triangle confirms the ticked options of a multiple question instead of reading the answer again', async () => {
   const t = setup(undefined, undefined, { items: [twoQuestions()] })
-  const worker = await mountWorker(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: t.host })
   await worker.request('ask.choose', { index: 0, label: 'No' }) // first question: picked, on to the multiple one
   await worker.request('ask.choose', { index: 1, label: 'Blog' })
   assert.equal(t.sends(), 0)
