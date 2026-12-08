@@ -5,7 +5,7 @@ import { mkdtempSync, existsSync, readFileSync, writeFileSync, rmSync } from 'no
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { hiddenPaths, hidHidePath, PadLock, virtualPads, type PadLockRun } from '../../src/padlock.ts'
+import { hiddenPaths, hidHidePath, PadLock, viGEmConfirm, virtualPads, type PadLockRun } from '../../src/padlock.ts'
 
 const USB = 'USB\\VID_045E&PID_028E\\2&540A18D&0&1'
 const gaming = JSON.stringify([
@@ -19,7 +19,7 @@ const gaming = JSON.stringify([
   { friendlyName: 'DualSense', devices: [{ present: true, baseContainerDeviceInstancePath: 'USB\\VID_054C&PID_0CE6\\REAL' }] }
 ])
 
-function harness(opts: { cloak?: string; list?: string; failHide?: boolean } = {}) {
+function harness(opts: { cloak?: string; list?: string; failHide?: boolean; confirm?: (paths: string[]) => Promise<string[]> } = {}) {
   const dir = mkdtempSync(path.join(process.cwd(), 'scratch-padlock-'))
   const file = path.join(dir, 'padlock.json')
   const calls: string[][] = []
@@ -31,7 +31,7 @@ function harness(opts: { cloak?: string; list?: string; failHide?: boolean } = {
     if (args[0] === '--dev-hide' && opts.failHide) return { code: 1, stdout: '' }
     return { code: 0, stdout: '' }
   }
-  return { file, calls, lock: new PadLock({ run, file }), done: () => rmSync(dir, { recursive: true, force: true }) }
+  return { file, calls, lock: new PadLock({ run, file, confirmVirtual: opts.confirm ?? (async (paths) => paths) }), done: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
 test('virtualPads: only the present virtual Xbox 360 pad, by its USB device; garbage gives nothing', () => {
@@ -101,4 +101,29 @@ test('hidHidePath: the installer path only when the file is there', () => {
   const env = { ProgramFiles: 'D:\\PF' } as NodeJS.ProcessEnv
   assert.equal(hidHidePath(env, () => true), 'D:\\PF\\Nefarius Software Solutions\\HidHide\\x64\\HidHideCLI.exe')
   assert.equal(hidHidePath(env, () => false), null)
+})
+
+test('1.2.6: a pad that is not DSX\'s virtual one (a real Xbox 360 controller) is never hidden', async () => {
+  const h = harness({ confirm: async () => [] })
+  try {
+    assert.equal(await h.lock.engage(), 'nothing')
+    assert.equal(h.calls.filter((c) => c[0] === '--dev-hide').length, 0)
+    assert.ok(!existsSync(h.file), 'nothing remembered, nothing to undo')
+  } finally {
+    h.done()
+  }
+})
+
+test('1.2.6: viGEmConfirm asks Windows only about plain USB pad paths and confirms what the device tree names', async () => {
+  const scripts: string[] = []
+  const confirm = viGEmConfirm(async (script) => {
+    scripts.push(script)
+    return { code: 0, stdout: USB + '\r\n' }
+  })
+  assert.deepEqual(await confirm([USB, 'USB\\VID_045E&PID_028E\\X\';calc;\'']), [USB])
+  assert.equal(scripts.length, 1)
+  assert.ok(scripts[0].includes(`'${USB}'`) && !scripts[0].includes('calc'), 'a path with quotes never reaches the script')
+  assert.deepEqual(await viGEmConfirm(async () => ({ code: 1, stdout: USB }))([USB]), [], 'a failed check confirms nothing')
+  assert.deepEqual(await viGEmConfirm(async () => { throw new Error('no powershell') })([USB]), [])
+  assert.deepEqual(await viGEmConfirm(async () => ({ code: 0, stdout: '' }))([]), [])
 })

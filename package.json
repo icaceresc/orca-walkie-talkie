@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "description": "Orca plugin: talk to your Orca Bots with your voice and hear them answer.",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "license": "MIT AND LGPL-3.0-only",
   "engines": {
     "node": ">=22.18"

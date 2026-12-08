@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "walkie",
   "name": "Walkie Talkie for Orca",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "icon": "assets/icon.png",
   "description": "Talk to your Orca Bots with your voice: pick a bot, dictate (local Whisper, Spanish or English), send, and hear the answer read aloud. Windows; a game controller (DualSense) can drive it.",
   "author": {
@@ -121,9 +121,9 @@
       {
         "key": "overlayPadLock",
         "title": "Controller while the overlay is open",
-        "description": "While the overlay is open, the game stops hearing the controller, so a button used on the panel does not also act in the game. It hides DSX's virtual Xbox 360 pad with HidHide only for that time, and shows it again when the overlay closes (or at the next start, if Orca was closed meanwhile). Nothing in DSX or HidHide is changed for good. It needs HidHide with hiding switched on. A game that already had the pad open before the overlay opened may keep hearing it.",
+        "description": "Off by default. Turned on, while the overlay is open the game stops hearing the controller, so a button used on the panel does not also act in the game. It hides DSX's virtual Xbox 360 pad with HidHide only for that time, and shows it again when the overlay closes (or at the next start, if Orca was closed meanwhile). Nothing in DSX or HidHide is changed for good. It needs HidHide with hiding switched on. A game that already had the pad open before the overlay opened may keep hearing it.",
         "type": "string",
-        "default": "auto",
+        "default": "off",
         "enum": [
           "auto",
           "off"

@@ -76,8 +76,10 @@ game keeps the controller). Tried live with a program that is not in HidHide's l
 the pad while the overlay is open finds no controller, and gets it back when the overlay closes; but
 a program that already had the pad open before the overlay opened keeps reading it (Windows keeps
 its open handle), so a game that is already running may still hear the buttons. A pad that does not
-go through DSX's virtual pad is not hidden. The setting **Controller while the overlay is open**
-turns it off.
+go through DSX's virtual pad is not hidden, and neither is a real Xbox controller (it has the same
+vendor and product ids, so the plugin asks Windows whether each pad hangs off DSX's virtual USB hub
+and hides only the ones that do). It is **off by default**: the setting **Controller while the
+overlay is open** turns it on.
 
 ## Requirements
 

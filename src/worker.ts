@@ -12,7 +12,7 @@ import { DualSensePad, FeedbackTracker, gainOf, type PadButton, type PadOutputs,
 import { importOnce, IMPORT_FILE } from './importer.ts'
 import { PRODUCT, t, type MessageKey } from '../panel/i18n.ts'
 import { Overlay, type OverlayHelper } from './overlay.ts'
-import { hidHidePath, hidHideRunner, PadLock, type PadLockResult } from './padlock.ts'
+import { hidHidePath, hidHideRunner, PadLock, viGEmConfirm, type PadLockResult } from './padlock.ts'
 import type { RequestHandler } from './overlay-server.ts'
 import path from 'node:path'
 import { Speaker } from './speaker.ts'
@@ -784,7 +784,8 @@ const activate = createActivate((orca, notice) => {
       return new PadLock({
         file: path.join(process.env.LOCALAPPDATA!, 'walkie', 'padlock.json'),
         log,
-        run: hidHideRunner(exe)
+        run: hidHideRunner(exe),
+        confirmVirtual: viGEmConfirm()
       })
     },
     hotkey:

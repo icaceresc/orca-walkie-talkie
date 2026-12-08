@@ -994,7 +994,7 @@ test('1.2.0 pad lock: the controller is hidden from the game only while the over
     undefined,
     { overlay: ov.make, padLock: lock.make }
   )
-  const worker = await mount(t.main, { host: t.host })
+  const worker = await mount(t.main, { host: mockHost({ settings: { volume: 15, overlayPadLock: 'auto' } }) })
   const settle = () => new Promise((r) => setTimeout(r, 20))
   assert.deepEqual(lock.log, ['recover'], 'a start undoes what an earlier run left hidden')
   press({ action: 'open', foreground: '4242', orcaFront: false })
@@ -1038,11 +1038,25 @@ test('1.2.0 pad lock: the controller is hidden from the game only while the over
     undefined,
     { overlay: ov3.make, padLock: lock3.make }
   )
-  const w3 = await mount(t3.main, { host: t3.host })
+  const w3 = await mount(t3.main, { host: mockHost({ settings: { volume: 15, overlayPadLock: 'auto' } }) })
   press3({ action: 'open', foreground: '4242', orcaFront: false })
   await settle()
   assert.ok(!lock3.log.includes('engage'), 'no overlay, nothing hidden')
   await w3.deactivate()
+
+  // Not asked for: the controller is left alone (the setting is off by default).
+  const ov4 = fakeOverlay()
+  const lock4 = fakePadLock()
+  let press4!: (p: HotkeyPress) => void
+  const t4 = setup((onPress) => {
+    press4 = onPress
+    return { front: async () => true, dispose: () => {} }
+  }, undefined, { overlay: ov4.make, padLock: lock4.make })
+  const w4 = await mount(t4.main, { host: t4.host })
+  press4({ action: 'open', foreground: '4242', orcaFront: false })
+  await settle()
+  assert.ok(!lock4.log.includes('engage'), 'off by default: nothing is hidden unless the person turned it on')
+  await w4.deactivate()
 })
 
 test('1.1 overlay: while it is open the keys and buttons act with the game in front, what is posted to panels reaches it, and its Esc closes it', async () => {

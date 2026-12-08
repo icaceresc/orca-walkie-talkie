@@ -22,6 +22,11 @@ export type PadLockDeps = {
   run: PadLockRun
   /** Where the paths hidden by this module are remembered (a crash is undone from it). */
   file: string
+  /**
+   * Of these USB devices, the ones that are DSX's virtual pad (they hang off the ViGEm bus), never a
+   * real Xbox controller: those have the same vendor and product ids. Anything it does not confirm stays visible.
+   */
+  confirmVirtual: (paths: string[]) => Promise<string[]>
   log?: (message: string) => void
 }
 
@@ -84,7 +89,10 @@ export class PadLock {
         if (gaming.code !== 0 || list.code !== 0) return 'failed'
         const already = hiddenPaths(list.stdout)
         const mine = this.remembered()
-        const todo = virtualPads(gaming.stdout).filter((p) => !already.has(p.toUpperCase()) && !mine.includes(p))
+        const candidates = virtualPads(gaming.stdout).filter((p) => !already.has(p.toUpperCase()) && !mine.includes(p))
+        const sure = new Set((await this.deps.confirmVirtual(candidates)).map((p) => p.toUpperCase()))
+        for (const p of candidates) if (!sure.has(p.toUpperCase())) this.log(`pad lock: ${p} is not DSX's virtual pad (a real controller?); it is not hidden`)
+        const todo = candidates.filter((p) => sure.has(p.toUpperCase())).filter((p) => !already.has(p.toUpperCase()) && !mine.includes(p))
         if (!todo.length) return mine.length ? 'locked' : 'nothing'
         // Written first: if this process dies before the hide is undone, the next start undoes it.
         this.remember([...mine, ...todo])
@@ -178,6 +186,63 @@ export function hidHideRunner(exe: string): PadLockRun {
       child.on('error', () => finish(null))
       child.on('close', (code) => finish(code))
     })
+}
+
+/** A device instance path as HidHide prints it for a USB pad: nothing else may reach the PowerShell text. */
+const SAFE_INSTANCE = /^USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}\\[0-9A-Za-z&]+$/i
+
+const VIGEM_SCRIPT = (paths: string[]) => `
+$ErrorActionPreference = 'Stop'
+$buses = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'ROOT\\USB\\*' -and $_.FriendlyName -like '*Virtual Gamepad Emulation Bus*' })
+$hubs = @()
+foreach ($b in $buses) { $hubs += @((Get-PnpDeviceProperty -InstanceId $b.InstanceId -KeyName 'DEVPKEY_Device_Children' -ErrorAction SilentlyContinue).Data) }
+foreach ($c in @(${paths.map((p) => `'${p}'`).join(',')})) {
+  $parent = (Get-PnpDeviceProperty -InstanceId $c -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue).Data
+  if ($parent -and ($hubs -contains $parent)) { Write-Output $c }
+}`
+
+/**
+ * Which of `paths` hang off the ViGEm virtual USB hub (what DSX creates), asked of Windows' device tree.
+ * A real controller sits under a real hub, so it is never confirmed; a failure confirms nothing.
+ */
+export function viGEmConfirm(run: (script: string) => Promise<{ code: number | null; stdout: string }> = runPowerShell): (paths: string[]) => Promise<string[]> {
+  return async (paths) => {
+    const safe = paths.filter((p) => SAFE_INSTANCE.test(p))
+    if (!safe.length) return []
+    try {
+      const result = await run(VIGEM_SCRIPT(safe))
+      if (result.code !== 0) return []
+      const said = new Set(result.stdout.split(/\r?\n/).map((l) => l.trim().toUpperCase()).filter(Boolean))
+      return safe.filter((p) => said.has(p.toUpperCase()))
+    } catch {
+      return []
+    }
+  }
+}
+
+/** Runs a PowerShell script (encoded, no profile, no window), twenty seconds at most. */
+function runPowerShell(script: string): Promise<{ code: number | null; stdout: string }> {
+  return new Promise((resolve) => {
+    let out = ''
+    let done = false
+    const finish = (code: number | null) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve({ code, stdout: out })
+    }
+    const encoded = Buffer.from(script, 'utf16le').toString('base64')
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+    const timer = setTimeout(() => {
+      child.kill()
+      finish(null)
+    }, 20_000)
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (out.length < 1 << 20) out += chunk.toString('utf8')
+    })
+    child.on('error', () => finish(null))
+    child.on('close', (code) => finish(code))
+  })
 }
 
 /** HidHideCLI.exe where its installer puts it, when it is there. */
