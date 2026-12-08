@@ -188,6 +188,10 @@ const FOCUS_TTL_MS = 10_000
 /** How often the selected bot is asked whether it has an open question for its owner. */
 export const ASK_POLL_MS = 20_000
 const BOTS_RETRY_MS = 15_000
+/** Each poll also reads this many of the other bots' questions (round robin), so every bot is seen. */
+const OTHER_ASKS_PER_POLL = 2
+/** The bot list is read again every this many polls (new, paused or removed bots). */
+const BOTS_EVERY_POLLS = 15
 /** Answers that arrive while the owner dictates wait their turn; this many at most. */
 const DEFERRED_MAX = 5
 /** Answered questions remembered (by event id) so a restart does not offer them again. */
@@ -256,6 +260,8 @@ export class WalkieCore {
   private deferredAnswers: { bot: string; text: string }[] = []
   private pollTimer: Timer | null = null
   private botsTimer: Timer | null = null
+  private pollCursor = 0
+  private polls = 0
   private readonly setTimer: (fn: () => void, ms: number) => Timer
   private readonly mailbox: Mailbox
   private readonly changeListeners = new Set<(state: WalkieState) => void>()
@@ -340,6 +346,17 @@ export class WalkieCore {
     this.voices = Object.fromEntries(Object.entries(voices ?? {}).filter(([, v]) => isVoice(v))) as Record<string, string>
     const answered = await get<unknown>('answeredAsks', [])
     this.answered = new Set(Array.isArray(answered) ? answered.filter((x): x is string => typeof x === 'string') : [])
+    // What was known when it last ran: shown at once while Orca (slow at times) answers; replaced by the first good read.
+    const cached = await get<{ bots?: unknown; asks?: unknown }>('lastKnown', {})
+    if (Array.isArray(cached?.bots)) {
+      this.bots = cached.bots.filter((b): b is Bot => !!b && typeof b === 'object' && typeof (b as Bot).name === 'string').map((b) => ({ name: b.name, id: String(b.id ?? ''), paused: b.paused === true, specialty: String(b.specialty ?? '') }))
+    }
+    if (cached?.asks && typeof cached.asks === 'object') {
+      for (const [bot, a] of Object.entries(cached.asks as Record<string, unknown>)) {
+        const ask = a as Ask | null
+        if (ask && typeof ask.eventId === 'string' && typeof ask.item === 'number' && Array.isArray(ask.decisions) && !this.answered.has(ask.eventId)) this.asks[bot] = ask
+      }
+    }
     await this.mailbox.load()
     const bots = this.refreshBots().catch((error) => {
       this.log(`bot list failed: ${(error as Error).message}`)
@@ -367,6 +384,14 @@ export class WalkieCore {
     this.pollTimer?.cancel()
     try {
       if (this.selected) await this.refreshAsk(this.selected)
+      // The other bots' open questions too, a few per poll (a slow Orca makes each read slow): what is
+      // known stays on screen when a read fails, and a card never goes empty because Orca was busy.
+      const others = this.bots.filter((b) => !b.paused && b.name !== this.selected).map((b) => b.name)
+      for (let i = 0; i < Math.min(OTHER_ASKS_PER_POLL, others.length) && !this.disposed; i++) {
+        await this.refreshAsk(others[(this.pollCursor + i) % others.length])
+      }
+      this.pollCursor = others.length ? (this.pollCursor + OTHER_ASKS_PER_POLL) % others.length : 0
+      if (++this.polls % BOTS_EVERY_POLLS === 0 && !this.disposed) await this.refreshBots().catch(() => {})
     } finally {
       if (!this.disposed) this.pollTimer = this.setTimer(() => void this.pollAsks(), ASK_POLL_MS)
     }
@@ -408,6 +433,12 @@ export class WalkieCore {
 
   private save(key: string, value: unknown): void {
     void this.deps.store.set(key, value).catch((error) => this.log(`storage ${key}: ${(error as Error).message}`))
+  }
+
+  /** The bots and open questions known now, kept for the next start. */
+  private saveLastKnown(): void {
+    const asks = Object.fromEntries(Object.entries(this.asks).filter(([, a]) => a))
+    this.save('lastKnown', { bots: this.bots, asks })
   }
 
   /** A message is going out right now (to any bot, not only the selected one). */
@@ -474,6 +505,7 @@ export class WalkieCore {
 
   async refreshBots(): Promise<WalkieState> {
     this.bots = await this.deps.cli.listBots()
+    this.saveLastKnown()
     const names = this.bots.map((b) => b.name)
     if (!this.selected || !names.includes(this.selected)) {
       this.selected = this.bots.find((b) => !b.paused)?.name ?? this.bots[0]?.name ?? null
@@ -880,7 +912,10 @@ export class WalkieCore {
           void this.say(speakable(askLine(bot, ask, lang), lang), lang, bot, bot, () => this.asks[bot]?.eventId === eventId)
         }
       }
-      if (ask?.eventId !== before?.eventId) this.changed()
+      if (ask?.eventId !== before?.eventId) {
+        this.saveLastKnown()
+        this.changed()
+      }
       return ask
     } catch (error) {
       this.log(`questions of ${bot} unavailable: ${(error as Error).message}`)
