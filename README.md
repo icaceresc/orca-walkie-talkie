@@ -72,8 +72,11 @@ it. If it goes on for two minutes the panel says that too: use the Stop button o
 **Who your words are for.** The bot, the chat and the question are fixed when you start to talk (or type) and stay with
 those words until they are sent or deleted: L1 / R1 while you talk changes what you see, not who hears it. When the
 box holds words for something other than what is on screen, a line over it says who they are for, and a button there
-makes them for what you see. If the question or the chat closed, nothing is sent: the panel says so and the next Cross
-sends them to the same bot as a message. A message that could not be sent comes back to the box.
+makes them for what you see. If the question or the chat closed, nothing is sent and the panel says so. While another
+question is on screen those words wait aside and Cross answers the question. With no question on screen, the Cross
+after that notice sends them to the same bot as a message; a restart, or another bot, chat or question, makes the panel
+tell you again first. A message that could not be sent comes back to the box, and for 0.6 seconds no press sends or
+deletes it. If Orca did not confirm it, the panel says it may have arrived.
 
 Conditions: all the buttons except the touchpad act only while Orca is in front (L1 and R1 too). Pressing the touchpad while recording stops the recording and keeps what was heard in the message box. The touchpad needs
 the open/close key (F13 or the free one the panel names) to be registered. Cross answers a bot's

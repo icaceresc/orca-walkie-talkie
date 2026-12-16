@@ -72,8 +72,11 @@ cuando Orca lo muestra. Si sigue durante dos minutos, también lo dice: usá el 
 **Para quién son tus palabras.** El bot, el chat y la pregunta quedan fijos cuando empezás a hablar (o a escribir) y
 acompañan a esas palabras hasta que se envían o se borran: L1 / R1 mientras hablás cambia lo que ves, no quién lo
 recibe. Si la caja tiene palabras para algo distinto de lo que ves, una línea arriba dice para quién son y un botón las
-pasa a lo que ves. Si la pregunta o el chat se cerró, no se envía nada: el panel lo dice y la próxima Cruz se las manda
-al mismo bot como mensaje. Un mensaje que no pudo salir vuelve a la caja.
+pasa a lo que ves. Si la pregunta o el chat se cerró, no se envía nada y el panel lo dice. Mientras haya otra
+pregunta a la vista, esas palabras esperan a un lado y la Cruz responde la pregunta. Sin pregunta a la vista, la Cruz que
+sigue al aviso se las manda al mismo bot como mensaje; un reinicio, u otro bot, chat o pregunta, hace que el panel avise
+de nuevo antes. Un mensaje que no pudo salir vuelve a la caja, y durante 0,6 segundos ningún botón lo envía ni lo borra.
+Si Orca no lo confirmó, el panel dice que pudo haber llegado.
 
 Condiciones: todos los botones salvo el touchpad actúan solo con Orca al frente (L1 y R1 también). Apretar el touchpad mientras grabás detiene la grabación y deja lo escuchado en la caja de mensaje. El touchpad
 necesita que la tecla de abrir/cerrar (F13, o la libre que nombra el panel) esté registrada. La

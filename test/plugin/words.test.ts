@@ -636,7 +636,7 @@ test('words: the notice about lost words does not point at another message that 
     check.open()
     await settle()
     const s = await w.state()
-    assert.ok(!/in the box/.test(s.notice ?? '') || s.draft.includes('primera parte'), `notice: "${s.notice}" — box: "${s.draft}"`)
+    assert.ok(!/in the box/.test(s.notice ?? '') || s.draft.includes('primera parte'), `notice: "${s.notice}", box: "${s.draft}"`)
   })
 })
 
