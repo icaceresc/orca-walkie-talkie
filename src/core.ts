@@ -49,8 +49,8 @@ export type AskView = {
 export type AnswerView = { text: string; subject: string; at: number }
 /** Talk: the UI shows itself and focuses its message box (dictation is the person's Win+H). */
 export type FocusRequest = { at: number }
-/** `answered`/`picked`: the words answered the open question (all of it / one decision of it). */
-export type SendOutcome = 'sent' | 'already' | 'empty' | 'no-bot' | 'busy' | 'wait' | 'failed' | 'answered' | 'picked'
+/** `answered`/`picked`: the words answered the open question (all of it / one decision of it); `changed`: it is no longer the one they were meant for, so they stay in the box. */
+export type SendOutcome = 'sent' | 'already' | 'empty' | 'no-bot' | 'busy' | 'wait' | 'failed' | 'answered' | 'picked' | 'changed'
 /**
  * Result of a step on a bot's question: `answered` (all of it was sent), `picked` (one decision is
  * set, others are open), `ticked` (an option of a multiple one was ticked or unticked), or why not.
@@ -616,8 +616,10 @@ export class WalkieCore {
    * sending…"). The draft is cleared only if its revision is still the one sent, so text typed
    * during the send stays. A second press of one Send (panel and shortcut) finds the lock or an
    * empty draft and does nothing.
+   * `answerTo`: the question the words may answer (its event id), null for none (they go as a
+   * message even with a question open); absent, whichever is open.
    */
-  async send(text?: string, revision?: number): Promise<{ outcome: SendOutcome; state: WalkieState }> {
+  async send(text?: string, revision?: number, answerTo?: string | null): Promise<{ outcome: SendOutcome; state: WalkieState }> {
     const message = (text ?? this.draft).trim()
     // The draft at its revision, or the UI's text at its revision. Text without a revision is a
     // message of its own: not tied to the draft, never "already sent".
@@ -629,7 +631,11 @@ export class WalkieCore {
     if (!bot) return { outcome: 'no-bot', state: this.fail(null, t(this.ui, 'err.pickFirst')) }
     if (!message) return { outcome: 'empty', state: this.changed() }
     // A question is open (with its chat known): the words answer it, with its context.
-    const open = this.asks[bot]
+    const open = answerTo === null ? null : this.asks[bot]
+    if (typeof answerTo === 'string' && open?.eventId !== answerTo) {
+      this.showNotice(t(this.ui, 'notice.questionChanged'))
+      return { outcome: 'changed', state: this.changed() }
+    }
     if (open?.chatId && open.decisions.length > 0 && this.navOf(bot)) return this.answerWithWords(bot, open, message, rev)
     const claimed = this.sentRev
     if (rev !== undefined) this.sentRev = rev

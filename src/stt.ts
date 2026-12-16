@@ -17,7 +17,7 @@ export type SttMessage =
   | { event: 'level'; rms: number }
   | { event: 'partial'; text: string }
   | { event: 'text'; text: string; language: string; ms: number; seconds?: number }
-  | { event: 'error'; message: string; fatal?: boolean }
+  | { event: 'error'; message: string; fatal?: boolean; code?: string; mic?: string }
   | { event: 'cancelled' }
 
 /** The part of a ChildProcess this class uses; tests pass a fake. */
@@ -30,6 +30,8 @@ export type SttProcess = {
 }
 export type SpawnStt = () => SttProcess
 
+/** A recording that ended by itself: the microphone stopped giving sound, or the transcriber died. */
+export type SttLost = { reason: 'mic-lost' | 'engine'; mic: string }
 export type Transcript = { text: string; language: string; ms: number }
 
 /** What the worker needs from a transcriber. */
@@ -44,6 +46,8 @@ export type SttPort = {
   readonly recording: boolean
   onLevel(listener: (rms: number) => void): void
   onPartial(listener: (text: string) => void): void
+  /** A recording ended by itself (microphone unplugged, process gone); what was heard can still be asked for with `stop`. */
+  onLost?(listener: (lost: SttLost) => void): void
   /** Called once when the engine is loading (first use) so the UI can say so. */
   onLoading(listener: (loading: boolean) => void): void
   dispose(): void
@@ -60,7 +64,16 @@ export const spawnServer: SpawnStt = () =>
     env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
   })
 
-export class SttError extends Error {}
+/** `code`: `no-mic` (Windows has none), `mic-failed` (`mic` did not open), else the transcriber itself. */
+export class SttError extends Error {
+  readonly code: string
+  readonly mic: string
+  constructor(message: string, code = 'engine', mic = '') {
+    super(message)
+    this.code = code
+    this.mic = mic
+  }
+}
 
 export type LocalSttOptions = {
   spawn?: SpawnStt
@@ -92,6 +105,8 @@ export class LocalStt implements SttPort {
   private levelListeners: ((rms: number) => void)[] = []
   private partialListeners: ((text: string) => void)[] = []
   private loadingListeners: ((loading: boolean) => void)[] = []
+  private lostListeners: ((lost: SttLost) => void)[] = []
+  private mic = ''
   private disposed = false
   recording = false
 
@@ -116,6 +131,9 @@ export class LocalStt implements SttPort {
   onLoading(listener: (loading: boolean) => void): void {
     this.loadingListeners.push(listener)
   }
+  onLost(listener: (lost: SttLost) => void): void {
+    this.lostListeners.push(listener)
+  }
 
   async start(options: { language: string; hotwords: string }): Promise<{ mic: string }> {
     if (this.disposed) throw new SttError('the transcriber was closed')
@@ -125,6 +143,7 @@ export class LocalStt implements SttPort {
     this.send({ cmd: 'start', language: options.language, hotwords: options.hotwords })
     const message = (await started) as Extract<SttMessage, { event: 'started' }>
     this.recording = true
+    this.mic = message.mic
     return { mic: message.mic }
   }
 
@@ -253,9 +272,14 @@ export class LocalStt implements SttPort {
       for (const l of this.partialListeners) l(collapseRepeats(message.text))
       return
     }
+    if (message.event === 'error' && message.code === 'mic-lost') {
+      // The recording it belongs to still holds what was heard: `stop` gives it.
+      if (this.recording) for (const l of this.lostListeners) l({ reason: 'mic-lost', mic: message.mic || this.mic })
+      return
+    }
     if (message.event === 'error') {
       this.log(`transcriber error: ${message.message}`)
-      this.fail(new SttError(message.message))
+      this.fail(new SttError(message.message, message.code, message.mic))
       if (message.fatal && this.child) this.kill(this.child)
       return
     }
@@ -280,9 +304,11 @@ export class LocalStt implements SttPort {
     this.log(`transcriber ${why}`)
     this.child = null
     this.ready = null
+    const wasRecording = this.recording
     this.recording = false
     this.clearIdle()
     this.fail(new SttError(`the transcriber ${why}`))
+    if (wasRecording) for (const l of this.lostListeners) l({ reason: 'engine', mic: this.mic })
   }
 
   private readonly killed = new WeakSet<SttProcess>()

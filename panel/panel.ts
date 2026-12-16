@@ -559,7 +559,7 @@ async function run(action: PanelAction): Promise<void> {
         return
       }
       syncDraft()
-      const result = await call<{ outcome: SendOutcome; state: WalkieState }>('send', { text, revision })
+      const result = await call<{ outcome: SendOutcome; state: WalkieState }>('send', { text, revision, eventId: state?.ask?.eventId ?? null })
       if (result?.outcome === 'busy' || result?.outcome === 'already') {
         hint = t(lang, result.outcome === 'busy' ? 'panel.stillSending' : 'panel.alreadySent')
         showStatus()

@@ -17,7 +17,8 @@ declare module 'orca' {
     /** The panel's box after every edit, with the panel's edit counter. */
     'draft.set': { input: { text: string; revision: number }; output: { ok: true } }
     /** Sends the panel's box text at its revision to the selected bot. */
-    send: { input: { text: string; revision: number }; output: { outcome: SendOutcome; state: WalkieState } }
+    /** `eventId`: the question on the panel's screen (null: none), the only one these words may answer. */
+    send: { input: { text: string; revision: number; eventId?: string | null }; output: { outcome: SendOutcome; state: WalkieState } }
     /** The panel handled a focus request (`focused` says whether its box got focus). */
     /** A bot's avatar (the picture Orca shows) and color. */
     'avatar.get': { input: { name: string }; output: AvatarInfo }

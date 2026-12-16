@@ -543,6 +543,7 @@ const needsYou = (over: Record<string, unknown> = {}) => ({
 test('Cross (send) with a bot question and an empty box accepts the marked option; with words in the box it answers with them', async () => {
   const t = setup(undefined, undefined, { items: [needsYou()] })
   const worker = await mount(t.main, { host: t.host })
+  await worker.request('ui.visible', { visible: true })
   assert.equal(((await worker.request('state.get')) as WalkieState).ask?.item, 7)
   assert.equal(await worker.command('send'), "Answered Orion's question.")
   const send = t.calls.find((c) => c[1] === 'send')!
@@ -553,6 +554,7 @@ test('Cross (send) with a bot question and an empty box accepts the marked optio
   // Words in the box win over the marked option: they answer the question, in its chat, with its context.
   const u = setup(undefined, undefined, { items: [needsYou()] })
   const w2 = await mount(u.main, { host: u.host })
+  await w2.request('ui.visible', { visible: true })
   await w2.request('draft.set', { text: 'Mejor la verde', revision: 1 })
   await w2.command('send')
   const sent = u.calls.find((c) => c[1] === 'send')!
@@ -606,6 +608,7 @@ test('review 3: a Cross while the recording is being transcribed does not answer
   const f = fakeStt('Mejor la verde.', new Promise<void>((r) => (open = r)))
   const t = setup(undefined, f.stt, { items: [needsYou()] })
   const worker = await mount(t.main, { host: t.host })
+  await worker.request('ui.visible', { visible: true })
   await worker.command('talk')
   await new Promise((r) => setTimeout(r, 310))
   const finishing = worker.command('talk') // Square again: stop, transcribe, send
@@ -662,6 +665,7 @@ test('the controller says "accepted" when Cross answers a bot\'s question', asyn
     })
   })
   const worker = await mount(t.main, { host: t.host })
+  await worker.request('ui.visible', { visible: true })
   assert.equal(await worker.command('send'), "Answered Orion's question.")
   assert.ok(feedback.includes('accepted'), feedback.join(','))
   await worker.deactivate()
@@ -1185,6 +1189,7 @@ test('1.2.0 D-pad: with no question open it does nothing, and the panel requests
 
   const u = setup(undefined, undefined, { items: [twoQuestions()] })
   const w2 = await mount(u.main, { host: u.host })
+  await w2.request('ui.visible', { visible: true })
   const ask = async () => ((await w2.request('state.get')) as WalkieState).ask!
   assert.equal(((await w2.request('ask.move', { direction: 'right' })) as WalkieState).ask!.current, 1)
   assert.equal(((await w2.request('ask.goto', { index: 0 })) as WalkieState).ask!.current, 0)
@@ -1203,6 +1208,7 @@ test('1.2.0 D-pad: with no question open it does nothing, and the panel requests
 test('1.2.0: Triangle confirms the ticked options of a multiple question instead of reading the answer again', async () => {
   const t = setup(undefined, undefined, { items: [twoQuestions()] })
   const worker = await mount(t.main, { host: t.host })
+  await worker.request('ui.visible', { visible: true })
   await worker.request('ask.choose', { index: 0, label: 'No' }) // first question: picked, on to the multiple one
   await worker.request('ask.choose', { index: 1, label: 'Blog' })
   assert.equal(t.sends(), 0)
