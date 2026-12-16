@@ -67,8 +67,8 @@ export type DraftFor = { bot: string; server: string | null; chat: string | null
 export type AnswerView = { text: string; subject: string; at: number }
 /** Talk: the UI shows itself and focuses its message box (dictation is the person's Win+H). */
 export type FocusRequest = { at: number }
-/** `answered`/`picked`: the words answered the open question (all of it / one decision of it); `changed`: it is no longer the one they were meant for, so they stay in the box. */
-export type SendOutcome = 'sent' | 'already' | 'empty' | 'no-bot' | 'busy' | 'wait' | 'failed' | 'answered' | 'picked' | 'changed'
+/** `answered`/`picked`: the words answered the open question (all of it / one decision of it); `changed`: it is no longer the one they were meant for, so they stay in the box; `returned`: the message in the box came back an instant ago. */
+export type SendOutcome = 'returned' | 'sent' | 'already' | 'empty' | 'no-bot' | 'busy' | 'wait' | 'failed' | 'answered' | 'picked' | 'changed'
 /**
  * Result of a step on a bot's question: `answered` (all of it was sent), `picked` (one decision is
  * set, others are open), `ticked` (an option of a multiple one was ticked or unticked), or why not.
@@ -94,8 +94,9 @@ export type WalkieState = {
   draft: string
   /** Who the draft is for; null with none. */
   draftFor: DraftFor | null
-  /** Messages that wait for the box to be free (a send that failed meanwhile). */
+  /** Messages that wait for the box to be free, or for their bot to be on screen (a send that failed), and whose they are. */
   draftsWaiting: number
+  draftsWaitingFor: string[]
   /** The draft's revision (the UI's edit counter); a UI continues counting from it. */
   revision: number
   /** The language of the interface text: Orca's own, or the one the setting forces. */
@@ -494,6 +495,7 @@ export class WalkieCore {
       }
     }
     this.pickDefault()
+    this.sortBox()
     // Told at once: a panel that opened while the worker was starting shows what is known, not "No bots".
     if (this.bots.length) this.changed()
     if (this.box.words.retry) this.tellBox()
@@ -652,6 +654,7 @@ export class WalkieCore {
       draft: this.box.text,
       draftFor: this.draftView(),
       draftsWaiting: this.box.waiting.length,
+      draftsWaitingFor: [...new Set(this.box.waiting.map((w) => this.nameOf(w.aim?.bot ?? '')))],
       revision: this.draftRev,
       lang: ui,
       status,
@@ -685,6 +688,7 @@ export class WalkieCore {
     if (listed.length || !this.bots.length) this.bots = [...listed, ...away.map((b) => ({ ...b, away: true }))]
     this.saveLastKnown()
     this.pickDefault()
+    this.sortBox()
     for (const bot of new Set(Object.values(this.nav).map((n) => n.bot))) if (this.bots.length && !this.find(bot)) this.dropClosed(bot, [])
     return this.changed()
   }
@@ -729,7 +733,7 @@ export class WalkieCore {
     await Promise.all([
       this.save('draft', this.box.text),
       this.save('draftFor', { box: this.box.words, waiting: this.box.waiting, out: this.out }),
-      this.save('asksNav', Object.fromEntries(Object.entries(this.nav).filter(([, n]) => n.retry || n.picks.some((p) => p !== null))))
+      this.save('asksNav', Object.fromEntries(Object.entries(this.nav).filter(([, n]) => n.retry || Object.keys(n.spoken).length || n.picks.some((p) => p !== null))))
     ])
   }
 
@@ -757,9 +761,31 @@ export class WalkieCore {
 
   /** The box is free: a message that could not be sent before comes back to it, and is told. */
   private nextDraft(): void {
-    if (this.saying || this.out || !this.box.next()) return
+    if (this.saying || this.out || !this.box.next((w) => !this.strayed(w))) return
     this.returned()
     this.tellBox()
+  }
+
+  /** Its bot does not answer (away, or a send nobody confirmed) and another one is on screen: it must not take the buttons from that one. */
+  private strayed({ aim, retry }: Words): boolean {
+    const bot = aim && aim.bot !== this.selected ? this.find(aim.bot) : undefined
+    return !!bot && (!!retry || bot.away === true)
+  }
+
+  /** A message that cannot reach its bot leaves the box to the one on screen, and comes back with its own. */
+  private sortBox(): void {
+    if (this.saying || this.out) return
+    if (!this.box.empty && this.strayed(this.box.words)) {
+      this.box.setAside()
+      this.draftRev++
+      void this.saveDraft()
+    }
+    if (this.box.empty) this.nextDraft()
+  }
+
+  /** The message in the box may have arrived: what is said now is another one. */
+  get doubtful(): boolean {
+    return !this.box.empty && !!this.box.words.retry
   }
 
   /** The box got a message the person did not just put there: a press meant for what was there before must not act on it. */
@@ -781,7 +807,7 @@ export class WalkieCore {
     return !this.box.empty && !!this.box.aim?.lost && !!this.selected && !!this.askOf(this.selected)
   }
 
-  /** The person answers the question on screen by voice: the words that lost their destination wait behind. */
+  /** The person says something else: what is in the box waits behind it, whole. */
   setAside(): void {
     this.box.setAside()
     this.draftRev++
@@ -913,6 +939,7 @@ export class WalkieCore {
     if (!bot) return this.changed()
     this.selected = this.wanted = key
     void this.save('selected', key)
+    this.sortBox()
     if (announce) {
       // Switching cancels what is reading and anything queued, then says the new name.
       this.stop()
@@ -1032,6 +1059,8 @@ export class WalkieCore {
     const claimed = this.sentRev
     if (rev !== undefined) this.sentRev = rev
     if (boxed) this.box.take()
+    // What was being said is this message: what is typed from now on is another one.
+    if (this.saying === from) this.saying = null
     this.out = words
     this.sendingBot = bot
     delete this.errors[bot]
@@ -1047,7 +1076,7 @@ export class WalkieCore {
         // Not sent: the same text can be sent again, from the box or, if it is taken, after what is in it.
         this.sentRev = claimed
         // While the person is saying the next thing, the box is that one's.
-        if (boxed) this.back(words, outcome, !this.box.empty || (!!this.saying && this.saying !== from))
+        if (boxed) this.back(words, outcome, !this.box.empty || !!this.saying || this.strayed(words))
       }
       void this.saveDraft()
       if (outcome !== 'failed') this.nextDraft()
@@ -1060,7 +1089,7 @@ export class WalkieCore {
     const there = this.box.place(words, busy)
     if (there) this.returned(false)
     if (words.aim?.lost) this.tellLost(words)
-    else if (!there) this.showNotice(t(this.ui, 'notice.behind', { bot: this.nameOf(words.aim?.bot ?? ''), words: excerpt(words.text) }))
+    else if (!there) this.showNotice(t(this.ui, words.retry && this.strayed(words) ? 'notice.strayed' : 'notice.behind', { bot: this.nameOf(words.aim?.bot ?? ''), words: excerpt(words.text) }))
     else if (words.retry && outcome === 'failed') this.tellBox()
   }
 
@@ -1288,8 +1317,9 @@ export class WalkieCore {
    */
   beginDictation(answerTo?: string | null): void {
     this.dictating = true
+    if (!this.saying && this.doubtful) this.setAside()
     const free = this.box.empty
-    // A message already in the box goes on; else this is who it is for, whatever the person looks at next.
+    // A message already in the box goes on, unless it may have arrived; else this is who it is for, whatever the person looks at next.
     if (!this.saying) this.saying = free || !this.box.aim ? this.aimNow(answerTo) : this.box.aim
     if (free && this.saying && this.chatStep?.bot === this.saying.bot) this.chatStep.aim = this.saying
     this.mailbox.expectSend(true)
@@ -1560,10 +1590,13 @@ export class WalkieCore {
       return { moved: true, state: this.changed() }
     }
     const d = ask.decisions[nav.current]
-    if (d.options.length < 2) return { moved: false, state: this.changed() }
     const from = nav.cursor[nav.current] ?? -1
+    if (d.options.length < (from < 0 ? 1 : 2)) return { moved: false, state: this.changed() }
     const at = from < 0 ? (direction === 'down' ? 0 : d.options.length - 1) : (from + (direction === 'down' ? 1 : -1) + d.options.length) % d.options.length
     nav.cursor[nav.current] = at
+    // The person thinks again: what was picked for this part is not what goes out, the next Cross is.
+    nav.picks[nav.current] = null
+    void this.saveDraft()
     const o = d.options[at]
     const lang = detectLang(d.question, this.ui)
     const marks = [o.recommended ? t(lang, 'say.marked') : '', d.multi && nav.ticked[nav.current].includes(at) ? t(lang, 'say.ticked') : ''].filter(Boolean)
@@ -1639,6 +1672,8 @@ export class WalkieCore {
       // The words said for this part give way to what is picked now.
       if (step.kind === 'no') {
         delete nav.spoken[nav.current]
+        // No option is marked any more: a Cross after a failure says the same no again.
+        nav.cursor[nav.current] = -1
         nav.picks[nav.current] = [t(detectLang(ask.decisions[nav.current]?.question ?? ask.context, this.ui), 'say.no')]
         return await this.advanceAsk(bot, ask, nav, nav)
       }
@@ -1862,6 +1897,7 @@ export class WalkieCore {
       if (outcome === 'picked') {
         // Kept like a draft: if the question closes before the rest is answered, these words come back.
         nav.spoken[at] = words
+        nav.cursor[at] = -1
         return 'picked'
       }
       nav.picks[at] = before

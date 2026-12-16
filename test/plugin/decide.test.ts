@@ -1,6 +1,6 @@
 // Saying no (hold Circle), stopping the agent (hold Options) and going through the questions.
 import { assert, test } from 'orca/testing'
-import { question, refused, settle, sleep, withWalkie } from './harness.ts'
+import { nextPress, question, refused, sends, settle, sleep, withWalkie } from './harness.ts'
 
 const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 const HOLD = 680
@@ -288,5 +288,41 @@ test('9: Options held on a second chat of a bot, while the first is still watche
     await hold()
     const targets = w.calls.filter((c) => c[0] === 'agent' && c[1] === 'send').map((c) => c[2])
     assert.deepEqual(targets, ['orca_session_id:c-home', 'orca_session_id:c-garden'], `the screen says: ${(await w.state()).notice}`)
+  })
+})
+
+test('answer: after an answer fails, a Cross on another option does not send the option that was moved away from', async () => {
+  const orca = sends((n) => (n === 1 ? refused('timeout') : undefined))
+  await withWalkie({ items: [question('q1')], cli: orca.cli }, async (w) => {
+    await w.show()
+    w.tap('cross') // "Sí" is marked: Orca does not answer in time
+    await settle()
+    assert.equal(orca.list.length, 1)
+    await w.show()
+    w.tap('down') // the person thinks again and moves to "Más tarde"
+    await settle()
+    assert.equal((await w.state()).ask?.cursor, 1)
+    assert.ok(w.spoken.some((s) => s.includes('Más tarde')), 'and hears it')
+    await nextPress()
+    await w.show()
+    w.tap('cross')
+    await settle()
+    assert.match(orca.list[1]?.body ?? '', /Más tarde/, `on screen "Más tarde", sent: ${(orca.list[1]?.body ?? '').split('\n').at(-1)}`)
+  })
+})
+
+test('answer: a second Cross an instant later does not accept the next part of the question', async () => {
+  const part = (text: string) => ({ question: text, replies: [{ label: 'Sí', recommended: true }, { label: 'No' }] })
+  const orca = sends()
+  const items = [question('q1', { question: { eventId: 'q1', gist: '', decisions: [part('¿Guardo los cambios?'), part('¿Publico la página?')] } })]
+  await withWalkie({ items, cli: orca.cli }, async (w) => {
+    await w.show()
+    w.tap('cross') // first part
+    await settle()
+    await sleep(320) // past the 300 ms echo window, short of the 600 a new question gets
+    await w.show()
+    w.tap('cross')
+    await settle()
+    assert.equal(orca.list.length, 0, `the second part went out unread: ${orca.list[0]?.body.split('\n').at(-1)}`)
   })
 })

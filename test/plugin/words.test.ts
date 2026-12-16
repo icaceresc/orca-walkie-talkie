@@ -2,12 +2,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RunOptions, RunResult } from '../../src/bots.ts'
-import { question, refused, settle, sleep, withWalkie } from './harness.ts'
+import { nextPress, question, refused, sends, settle, sleep, withWalkie } from './harness.ts'
 
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 const after = (args: string[], flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null)
-/** Past the worker's 300 ms "same press" window. */
-const nextPress = () => sleep(340)
 const gate = () => {
   let open!: () => void
   const wait = new Promise<void>((r) => (open = r))
@@ -464,7 +462,7 @@ for (const [name, end, kept] of [
       await nextPress()
       w.tap('square') // the first part
       await settle()
-      await nextPress()
+      await sleep(620) // the next part is not taken by the press for the one before
       w.tap('cross') // the second one, and the whole answer goes out
       await settle()
       assert.equal(w.sent().length, 1, 'on its way')
@@ -757,5 +755,128 @@ test('send: typed over a message that had just come back, without having seen it
     await w.worker.request('draft.set', { text: 'T', revision: 6 })
     const s = await w.state()
     assert.deepEqual([s.draft, s.draftsWaiting], ['T', 1])
+  })
+})
+
+test('send: Square after a message that may have arrived does not send that message a second time', async () => {
+  const orca = sends((n) => (n === 1 ? refused('timeout') : undefined))
+  await withWalkie({ cli: orca.cli, transcript: 'Reiniciá el servidor' }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    await nextPress()
+    w.tap('square') // Orca is slow: the message got there, the CLI timed out
+    await settle()
+    assert.equal(orca.list.length, 1)
+    w.world.transcript = 'Y después regá las plantas' // the next thing to say
+    await nextPress()
+    await w.show()
+    w.tap('square')
+    await settle()
+    await nextPress()
+    w.tap('square')
+    await settle()
+    const again = orca.list.slice(1).filter((s) => s.body.includes('Reiniciá el servidor') && s.id !== orca.list[0].id)
+    assert.equal(again.length, 0, `sent again as another message: ${again[0]?.body.split('\n').at(-1)}`)
+  })
+})
+
+test('words: text typed in the panel while a dictated message goes out is for what is on screen', async () => {
+  const going = gate()
+  const orca = sends((n) => (n === 1 ? going.wait.then(() => ok({ messageId: 'msg_1' })) : undefined))
+  await withWalkie({ cli: orca.cli }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    await nextPress()
+    w.tap('square') // to Orion; Orca is slow
+    await settle()
+    await w.worker.request('bot.select', { name: 'Atlas' })
+    await w.show()
+    await w.worker.request('draft.set', { text: 'Pagá la luz', revision: (await w.state()).revision + 1 })
+    going.open()
+    await settle()
+    await nextPress()
+    await w.show()
+    w.tap('cross')
+    await settle()
+    assert.equal(orca.list[1]?.to, 'bot:Atlas', `typed with Atlas on screen, sent to ${orca.list[1]?.to}`)
+  })
+})
+
+/** A bot of a server that goes away: what is sent there fails. */
+const serverDown = () => {
+  const nova = { name: 'Nova', id: 'b-nova', specialty: 'Servers', server: { name: 'Studio', on: 'studio' } }
+  const orca = sends()
+  return {
+    orca,
+    cli: (args: string[], options: RunOptions) => {
+      if (args[0] === 'bot' && args[1] === 'list') return ok({ bots: [{ name: 'Orion', specialty: 'Design' }, nova], unreachable: [] })
+      if (args[0] === 'orchestration' && args[1] === 'send' && args.includes('--on')) return refused('remote_runtime_unavailable')
+      return orca.cli(args, options)
+    }
+  }
+}
+/** Says something to Nova while its server is away, then goes to Orion. */
+const stuckForNova = async (w: Parameters<Parameters<typeof withWalkie>[1]>[0]) => {
+  await w.worker.request('bot.select', { name: 'Nova@studio' })
+  await w.show()
+  w.tap('square')
+  await settle()
+  await nextPress()
+  w.tap('square')
+  await settle()
+  await w.worker.request('bot.select', { name: 'Orion' })
+  await sleep(700)
+  await w.show()
+}
+
+test('words: with a server away, its unsent message does not stop a Cross from answering another bot', async () => {
+  const down = serverDown()
+  await withWalkie({ cli: down.cli, items: [question('q1')] }, async (w) => {
+    await stuckForNova(w)
+    assert.equal((await w.state()).ask?.eventId, 'q1', 'Orion’s question is on screen')
+    w.tap('cross')
+    await settle()
+    assert.deepEqual(down.orca.list.map((s) => s.to), ['bot:Orion'], `nothing was answered; the screen says: ${(await w.state()).detail} / ${(await w.state()).notice}`)
+  })
+})
+
+test('words: with a server away, its unsent message does not stop talking to another bot', async () => {
+  const down = serverDown()
+  await withWalkie({ cli: down.cli }, async (w) => {
+    await stuckForNova(w)
+    w.world.transcript = 'Cambiá el color del botón'
+    w.tap('square')
+    await settle()
+    await nextPress()
+    w.tap('square')
+    await settle()
+    assert.deepEqual(down.orca.list.map((s) => s.to), ['bot:Orion'], `could not talk to Orion: ${(await w.state()).notice}`)
+  })
+})
+
+test('send: Send right after a message came back does not claim something is still being sent', async () => {
+  const orca = sends((n) => (n === 1 ? refused('runtime_error') : undefined))
+  await withWalkie({ cli: orca.cli }, async (w) => {
+    await w.show()
+    await w.worker.request('draft.set', { text: 'Regá el limonero', revision: 1 })
+    w.tap('cross')
+    await settle()
+    const s = await w.state()
+    const r = (await w.worker.request('send', { text: s.draft, revision: s.revision, eventId: null })) as { outcome: string }
+    assert.notEqual(r.outcome, 'busy', 'nothing is going out, and the panel shows "Still sending"')
+  })
+})
+
+test('words: with a server away, its unsent message is named on another bot and comes back with its own', async () => {
+  const down = serverDown()
+  await withWalkie({ cli: down.cli }, async (w) => {
+    await stuckForNova(w)
+    const away = await w.state()
+    assert.deepEqual([away.draft, away.draftsWaitingFor], ['', ['Nova']])
+    await w.worker.request('bot.select', { name: 'Nova@studio' })
+    const back = await w.state()
+    assert.deepEqual([back.draft, back.draftFor?.bot, back.draftsWaiting], ['Hola, ¿cómo va todo?', 'Nova', 0])
   })
 })

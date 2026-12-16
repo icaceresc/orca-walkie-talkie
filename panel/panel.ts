@@ -306,7 +306,7 @@ function render(next: WalkieState): void {
   // Stop applies to anything being read: another bot's answer or a bot name too.
   updateCancel()
   autoRead.checked = next.autoRead
-  const forWhom = draftForLine(next.draftFor, next.draftsWaiting, lang)
+  const forWhom = draftForLine(next.draftFor, next.draftsWaiting, lang, next.draftsWaitingFor)
   draftForEl.hidden = !forWhom
   draftForText.textContent = forWhom ?? ''
   draftHere.hidden = !next.draftFor?.elsewhere || !next.draft.trim()
@@ -608,8 +608,8 @@ async function run(action: PanelAction): Promise<void> {
       }
       syncDraft()
       const result = await call<{ outcome: SendOutcome; state: WalkieState }>('send', { text, revision, eventId: state?.ask?.eventId ?? null })
-      if (result?.outcome === 'busy' || result?.outcome === 'already') {
-        hint = t(lang, result.outcome === 'busy' ? 'panel.stillSending' : 'panel.alreadySent')
+      if (result?.outcome === 'busy' || result?.outcome === 'already' || result?.outcome === 'returned') {
+        hint = t(lang, result.outcome === 'busy' ? 'panel.stillSending' : result.outcome === 'already' ? 'panel.alreadySent' : 'panel.draftNew')
         showStatus()
       }
       // Sent (by this press or the shortcut of the same one): clear only what was sent; text typed

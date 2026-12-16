@@ -203,8 +203,8 @@ export function statusLine(s: WalkieState, listening: boolean, lang: Lang, now =
 }
 
 /** The line over the message box: who the words are for, when that is not what is on screen, and how many more wait. */
-export function draftForLine(draftFor: DraftFor | null, waiting: number, lang: Lang): string | null {
-  const more = waiting > 0 ? t(lang, 'panel.draftsWaiting', { n: String(waiting) }) : ''
+export function draftForLine(draftFor: DraftFor | null, waiting: number, lang: Lang, whose: string[] = []): string | null {
+  const more = waiting > 0 ? t(lang, whose.length ? 'panel.draftsWaitingFor' : 'panel.draftsWaiting', { n: String(waiting), who: whose.join(', ') }) : ''
   if (!draftFor?.elsewhere) return more || null
   const who = [draftFor.bot, draftFor.server, draftFor.chat].filter(Boolean).join(' · ')
   const line = t(lang, draftFor.lost ? 'panel.draftLost' : draftFor.answers ? 'panel.draftAnswer' : 'panel.draftMessage', { who })

@@ -11,7 +11,9 @@ import { createActivate, deactivate, type WorkerDeps } from '../../src/worker.ts
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 export const settle = () => sleep(25)
 
-const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
+export const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
+/** The value of a flag of a CLI call. */
+export const after = (args: string[], flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null)
 export const refused = (code: string, message = code): RunResult => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code, message } }), stderr: '' })
 
 export const question = (id: string, over: Record<string, unknown> = {}) => ({
@@ -186,3 +188,20 @@ async function mountWalkie(options: Options = {}) {
     }
   }
 }
+
+export type Sent = { to: string | null; chat: string | null; id: string | null; body: string }
+/** `orchestration send`, recorded; `answer` decides what Orca says to the n-th one. */
+export const sends = (answer: (n: number) => RunResult | Promise<RunResult> | undefined = () => undefined) => {
+  const list: Sent[] = []
+  return {
+    list,
+    cli: (args: string[], options: RunOptions) => {
+      if (args[0] !== 'orchestration' || args[1] !== 'send') return undefined
+      list.push({ to: after(args, '--to'), chat: after(args, '--chat'), id: after(args, '--retry-request'), body: options.input ?? '' })
+      return answer(list.length) ?? ok({ messageId: `msg_${list.length}` })
+    }
+  }
+}
+
+/** Past the worker's 300 ms "same press" window. */
+export const nextPress = () => sleep(340)

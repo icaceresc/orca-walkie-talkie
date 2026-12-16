@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RunResult } from '../../src/bots.ts'
-import { question, refused, settle, sleep, withWalkie, type Options } from './harness.ts'
+import { nextPress, question, refused, sends, settle, sleep, withWalkie, type Options } from './harness.ts'
 
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 /** A voice that reads until it is stopped or `finish`ed, as the real one does. */
@@ -242,5 +242,45 @@ test('17: words that answer a question and could not be sent stay in the box, fo
     await settle()
     assert.equal((await w.state()).ask, null)
     assert.equal(w.sent().length, 2)
+  })
+})
+
+test('recording: a muted microphone says which one and what to do, not "nothing to send"', async () => {
+  await withWalkie({ transcript: '' }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    await nextPress()
+    w.tap('square')
+    await settle()
+    assert.match((await w.state()).notice ?? '', /Test microphone/, `the screen says: ${(await w.state()).notice}`)
+  })
+})
+
+test('recording: a failed transcription is said, not replaced by "nothing to send"', async () => {
+  await withWalkie({ onStop: () => Promise.reject(new Error('model crashed')) }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    await nextPress()
+    w.tap('square')
+    await settle()
+    assert.match((await w.state()).notice ?? '', /model crashed/, `the screen says: ${(await w.state()).notice}`)
+  })
+})
+
+test('recording: when adding to a message cannot be transcribed, the half already there does not leave alone', async () => {
+  let broken = false
+  const orca = sends()
+  await withWalkie({ cli: orca.cli, onStop: () => (broken ? Promise.reject(new Error('model crashed')) : undefined) }, async (w) => {
+    await w.show()
+    await w.worker.request('draft.set', { text: 'Borrá los registros', revision: 1 })
+    w.tap('square') // "…but only the ones older than a week"
+    await settle()
+    broken = true
+    await nextPress()
+    w.tap('square')
+    await settle()
+    assert.equal(orca.list.length, 0, `left without what was being added: ${orca.list[0]?.body.split('\n').at(-1)}`)
   })
 })

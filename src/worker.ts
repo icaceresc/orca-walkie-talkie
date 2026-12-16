@@ -171,7 +171,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     panels.handle('draft.here', () => c.aimDraftHere(askInView()))
     panels.handle('send', ({ text, revision, eventId }) => {
       // It just came back to the box: the press was for what was there before.
-      if (c.justReturned) return { outcome: 'busy' as const, state: c.state() }
+      if (c.justReturned) return { outcome: 'returned' as const, state: c.state() }
       // The same guard as the Cross key: while the words are being recorded or finished, the box
       // does not hold them yet, so a send now would go ahead of what was said.
       if (listening || finishing || starting || startingWin) return { outcome: 'busy' as const, state: c.state() }
@@ -215,7 +215,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     panels.handle('ask.accept', async ({ eventId }) => {
       // The same guard as the Cross key: not while the words are being recorded or finished.
       if (listening || finishing || starting || startingWin) return c.state()
-      if (!fresh('cross') || justAppeared()) return c.state()
+      if (!fresh('cross') || justAppeared() || partAppeared()) return c.state()
       const { outcome, state } = await c.acceptAsk(typeof eventId === 'string' ? eventId : undefined)
       padSay(outcome === 'answered' ? 'accepted' : outcome === 'picked' || outcome === 'ticked' ? 'switched' : 'blocked')
       return state
@@ -263,11 +263,19 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     const inView = () => !!overlay?.isOpen || panelOpen()
     /** The question of the selected bot, and since when it has been on a screen that was already open. */
     let onScreen: { eventId: string | null; since: number } = { eventId: null, since: -Infinity }
+    /** The part of it on screen, how many were decided, and since when the last decision brought another part. */
+    let part = { current: 0, decided: 0, since: -Infinity }
     c.onChange(({ ask }) => {
       const eventId = ask?.eventId ?? null
+      const decided = ask?.decisions.filter((d) => d.picked).length ?? 0
+      const current = ask?.current ?? 0
+      const next = eventId === onScreen.eventId && decided > part.decided && current !== part.current
+      part = { current, decided, since: next ? now() : eventId === onScreen.eventId ? part.since : -Infinity }
       if (eventId !== onScreen.eventId) onScreen = { eventId, since: eventId && inView() ? now() : -Infinity }
     })
     const justAppeared = () => now() - onScreen.since < ASK_SETTLE_MS
+    /** The next part came under the thumb: a press on an option was for the one before. Words said for it are not. */
+    const partAppeared = () => now() - part.since < ASK_SETTLE_MS
     /** The question a press may answer now. */
     const askInView = () => (inView() && !justAppeared() ? (c.state().ask?.eventId ?? null) : null)
     /** What opens starts on the main chat, and says again what is in the box if it lost its destination. */
@@ -419,13 +427,12 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     const endIfIdle = () => {
       if (!listening && !starting) c.endDictation()
     }
-    const sendNow = async (answerTo: string | null, alreadyRefused = false): Promise<string> => {
+    const sendNow = async (answerTo: string | null): Promise<string> => {
       const { outcome, state } = await c.send(undefined, undefined, answerTo)
       if (outcome === 'changed') padSay('blocked')
       if (outcome === 'empty') {
         c.showNotice(t(c.ui, 'notice.nothingToSend'))
-        // An empty recording was refused when it ended (cyan, then amber): one "no" per press.
-        if (!alreadyRefused) padSay('blocked')
+        padSay('blocked')
       }
       // The words answered a question: the whole of it (accepted) or one decision of it.
       if (outcome === 'answered') padSay('accepted')
@@ -444,7 +451,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       // Words that lost their destination are not what a press on a question is for.
       if ((!c.state().draft.trim() || c.aside) && c.state().ask) {
         const eventId = askInView()
-        if (!eventId) {
+        if (!eventId || partAppeared()) {
           padSay('blocked')
           return say(inView() ? 'cmd.questionNew' : 'cmd.questionHidden')
         }
@@ -484,7 +491,9 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       try {
         const ended = await stopListening()
         if (ended && mode === 'windows') await pause(SETTLE_MS)
-        return await sendNow(null, ended && mode === 'local' && !c.state().draft.trim())
+        // Nothing was heard, or it could not be transcribed: that was said, and what it was going to be added to does not leave alone.
+        if (ended && heard.outcome !== 'text') return c.state().notice ?? detail(c.state())
+        return await sendNow(null)
       } finally {
         finishing--
         // Sent, empty or refused as busy: this recording is over, so the bots may talk again.
@@ -542,7 +551,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       if (!inView()) c.mainChats()
       // The words are for what is on screen now: the bot, its chat and the question, if one is in view.
       const aim = askInView()
-      if (c.aside && aim) c.setAside()
+      if ((c.aside && aim) || c.doubtful) c.setAside()
       if (c.draftIsForAnother(aim)) {
         if (c.state().draftFor?.lost) c.tellBox()
         else c.showBoxNotice(t(c.ui, 'notice.draftOther', { bot: c.state().draftFor?.bot ?? '' }))

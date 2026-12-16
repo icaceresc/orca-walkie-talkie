@@ -86,11 +86,11 @@ export class Box {
     if (!this.empty) this.waiting.unshift(this.take())
   }
 
-  /** The box is free: the first message that waited comes back to it. */
-  next(): boolean {
-    const words = this.empty ? this.waiting.shift() : undefined
-    if (!words) return false
-    this.words = words
+  /** The box is free: the first message that waited comes back to it that `may`. */
+  next(may: (words: Words) => boolean = () => true): boolean {
+    const at = this.empty ? this.waiting.findIndex(may) : -1
+    if (at < 0) return false
+    this.words = this.waiting.splice(at, 1)[0]
     return true
   }
 }
