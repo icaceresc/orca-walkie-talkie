@@ -35,6 +35,10 @@ export const OPEN_ECHO_MS = 400
 export const PANEL_SEEN_MS = 6_000
 /** A question that appeared on screen less than this ago is not answered by a press: the thumb was already moving. */
 export const ASK_SETTLE_MS = 600
+/** How long Circle (say no) and Options (stop the agent) are held. */
+export const HOLD_MS = 600
+/** A key that may be the echo of a button the controller has not reported yet waits this long for it. */
+export const ECHO_WAIT_MS = 250
 /** Longest recording. */
 export const REC_MAX_MS = 120_000
 
@@ -601,6 +605,17 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
      * when the same press arrives twice (the button read directly and the F-key a key mapper such as DSX sends).
      */
     const runKey = (action: Exclude<HotkeyAction, 'open'>, orcaFront: boolean, from: 'key' | 'button') => {
+      if (action === 'cancel' && from === 'key' && (orcaFront || overlay?.isOpen) && pad?.onRelease && pad.available() && !held.has('circle')) {
+        // Circle does two things by how long it is held, and only the controller knows that: if it
+        // reports the same press, that one decides and this key is dropped.
+        keyCancel?.cancel()
+        keyCancel = startTimer(() => runNow(action, orcaFront, from), ECHO_WAIT_MS)
+        return
+      }
+      runNow(action, orcaFront, from)
+    }
+    let keyCancel: { cancel(): void } | null = null
+    const runNow = (action: Exclude<HotkeyAction, 'open'>, orcaFront: boolean, from: 'key' | 'button') => {
       if (!orcaFront && !overlay?.isOpen) return orca.log(`${action} ${from} ignored: Orca is not in front`)
       // The button is still down: this key is its echo, however late a key mapper sends it.
       if (from === 'key' && [...held].some((b) => PAD_ACTIONS[b] === action)) return
@@ -627,6 +642,54 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     const PAD_ACTIONS: Partial<Record<PadButton, HotkeyAction>> = { square: 'talk', cross: 'send', triangle: 'listen', circle: 'cancel', l1: 'previousBot', r1: 'nextBot', touchpad: 'open' }
     /** The controller's buttons that are down now. */
     const held = new Set<PadButton>()
+    /** Buttons being held for HOLD_MS; `short` runs if they come up before. */
+    const holds = new Map<PadButton, { timer: { cancel(): void }; short?: () => void }>()
+    const endHold = (button: PadButton, released: boolean) => {
+      const hold = holds.get(button)
+      holds.delete(button)
+      hold?.timer.cancel()
+      if (released) hold?.short?.()
+    }
+    const startHold = (button: PadButton, long: () => Promise<void>, short?: () => void) => {
+      endHold(button, false)
+      const timer = startTimer(() => {
+        holds.delete(button)
+        void long().catch((error) => orca.log(`${button} held failed: ${(error as Error).message}`))
+      }, HOLD_MS)
+      holds.set(button, { timer, short })
+    }
+    /** Circle held: no to the question that was on screen when it went down. */
+    const reject = async (eventId: string) => {
+      if (!inView()) return padSay('blocked')
+      const { outcome } = await c.rejectAsk(eventId)
+      orca.log(`circle held: ${outcome}`)
+      if (outcome !== 'answered' && outcome !== 'picked') return padSay('blocked')
+      panels.post('decided', { what: 'rejected' })
+      padSay('rejected')
+    }
+    /** Circle down. With a question on screen it waits to know whether it is held; a reading falls silent at once either way. */
+    const circleDown = (orcaFront: boolean) => {
+      keyCancel?.cancel()
+      keyCancel = null
+      const busy = listening || starting || startingWin || finishing
+      const eventId = pad?.onRelease && (orcaFront || overlay?.isOpen) && !busy ? askInView() : null
+      if (!eventId) return runKey('cancel', orcaFront, 'button')
+      fresh('press:cancel')
+      const silenced = c.state().speaking
+      if (silenced) void cancel()
+      startHold('circle', () => reject(eventId), silenced ? undefined : () => void cancel())
+    }
+    /** Options held: stops the selected bot's agent if Orca allows it, and says what happened. */
+    const stopAgent = async () => {
+      if (!inView()) return padSay('blocked')
+      const { outcome, bot, error } = await c.stopAgent()
+      orca.log(`options held: ${outcome}${error ? ` (${error})` : ''}`)
+      const NOTICE = { stopped: 'notice.stopped', unconfirmed: 'notice.stopUnconfirmed', unsupported: 'notice.cannotStop', idle: 'notice.stopIdle', failed: 'notice.stopFailed', 'no-bot': 'err.pickFirst' } as const
+      c.showNotice(t(c.ui, NOTICE[outcome], { bot, error: error ?? '' }))
+      // Felt even while an answer is awaited (the usual moment to stop); then that colour comes back.
+      pad?.feedback(outcome === 'stopped' ? 'stopped' : 'blocked', padOutputs)
+      if (padBusy()) startTimer(padSettle, 1_000)
+    }
     currentPad?.dispose()
     const pad = deps.pad?.() ?? null
     currentPad = pad
@@ -652,7 +715,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       orca.settings.onDidChange(() => void readPadOutputs())
     }
     /** Feedback the worker states directly (cancel; the orchestrator's "accepted"). */
-    const padSay = (kind: 'cancelled' | 'accepted' | 'transcribing' | 'switched' | 'blocked' | 'idle') => {
+    const padSay = (kind: 'cancelled' | 'accepted' | 'rejected' | 'transcribing' | 'switched' | 'blocked' | 'idle') => {
       // A tick or a "no" must not wipe the colour of a step in progress (blue recording, purple thinking).
       if ((kind === 'switched' || kind === 'blocked') && padBusy()) return
       pad?.feedback(kind, padOutputs)
@@ -676,9 +739,13 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     c.onChange(() => padSync())
     // An answer of any bot is "ready" (told after the state change, which may have said idle).
     c.onArrival(() => pad?.feedback('ready', padOutputs))
-    pad?.onRelease?.((button) => void held.delete(button))
+    pad?.onRelease?.((button) => {
+      held.delete(button)
+      endHold(button, true)
+    })
     pad?.onConnection?.((connected) => {
       held.clear()
+      for (const button of [...holds.keys()]) endHold(button, false)
       if (connected) return
       if (listening) void keepRecording(t(c.ui, 'notice.padGone'))
       else if (starting) abortStart = 'padGone'
@@ -686,7 +753,13 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     pad?.onPress((press) => {
       // Told apart from a press only by a controller that also says when a button comes up.
       if (pad.onRelease) held.add(press.button)
+      if (press.button === 'create') return endHold('options', false) // Create + Options opens Orca (a key mapper's)
+      if (press.button === 'options') {
+        if (pad.onRelease && !held.has('create') && (press.orcaFront || overlay?.isOpen)) startHold('options', stopAgent)
+        return
+      }
       const action = PAD_ACTIONS[press.button]
+      if (action === 'cancel') return circleDown(press.orcaFront)
       if (!action) return dpad(press.button, press.orcaFront)
       if (action !== 'open') return runKey(action, press.orcaFront, 'button')
       // DSX may still map the touchpad to F13 too: one open/close per press, whichever arrives first.

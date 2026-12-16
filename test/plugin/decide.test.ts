@@ -1,0 +1,215 @@
+// Saying no (hold Circle), stopping the agent (hold Options) and going through the questions.
+import { assert, test } from 'orca/testing'
+import { question, refused, settle, sleep, withWalkie } from './harness.ts'
+
+const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
+const HOLD = 680
+
+// ---- 8: reject
+
+test('8: holding Circle 0.6 s answers no to the question on screen, and feels different from accepting', async () => {
+  await withWalkie({ items: [question('q1')] }, async (w) => {
+    await w.show()
+    w.down('circle')
+    await sleep(500)
+    assert.equal(w.sent().length, 0, 'not yet')
+    await sleep(HOLD - 500)
+    await settle()
+    w.up('circle')
+    assert.equal(w.sent().length, 1)
+    assert.equal(w.sent()[0][w.sent()[0].indexOf('--chat') + 1], 'chat-item')
+    assert.ok(w.feedback.includes('rejected') && !w.feedback.includes('accepted'), w.feedback.join())
+    assert.deepEqual(w.worker.posts.find((p) => p.event === 'decided')?.payload, { what: 'rejected' })
+    assert.equal((await w.state()).ask, null)
+  })
+})
+
+test('8: what the bot reads is a plain no, in the language of the question', async () => {
+  let body = ''
+  await withWalkie({ items: [question('q1')], cli: (args, options) => (args[1] === 'send' ? ((body = options.input ?? ''), undefined) : undefined) }, async (w) => {
+    await w.show()
+    w.down('circle')
+    await sleep(HOLD)
+    await settle()
+    assert.match(body, /Sobre «¿Sigo con q1\?»: No, no lo hagas\./)
+  })
+})
+
+test('8: a short Circle never rejects, not even twice; it silences or cancels', async () => {
+  await withWalkie({ items: [question('q1')] }, async (w) => {
+    await w.show()
+    await w.worker.request('draft.set', { text: 'Un borrador', revision: 1 })
+    w.down('circle')
+    await sleep(300)
+    w.up('circle')
+    await sleep(HOLD)
+    assert.equal(w.sent().length, 0)
+    assert.equal((await w.state()).draft, '')
+    w.tap('circle')
+    await sleep(HOLD)
+    assert.equal(w.sent().length, 0)
+    assert.equal((await w.state()).ask?.eventId, 'q1')
+  })
+})
+
+test('8: the F19 a key mapper sends for the same Circle does not cancel while it is held', async () => {
+  for (const first of ['key', 'button'] as const) {
+    await withWalkie({ items: [question('q1')] }, async (w) => {
+      await w.show()
+      await w.worker.request('draft.set', { text: 'Un borrador', revision: 1 })
+      if (first === 'key') w.key('cancel')
+      w.down('circle')
+      if (first === 'button') w.key('cancel')
+      await sleep(HOLD)
+      await settle()
+      w.up('circle')
+      await sleep(310)
+      assert.equal(w.sent().length, 1, `${first} first`)
+      assert.equal((await w.state()).draft, 'Un borrador', 'the draft is not touched by a no')
+    })
+  }
+})
+
+test('8: holding Circle rejects nothing when the question is not in view, changed meanwhile, or a recording is on', async () => {
+  await withWalkie({ items: [question('q1')] }, async (w) => {
+    w.down('circle')
+    await sleep(HOLD)
+    w.up('circle')
+    assert.equal(w.sent().length, 0, 'panel closed')
+    await w.show()
+    await sleep(310)
+    w.down('circle')
+    w.world.items = [question('q2')]
+    await w.worker.request('bot.select', { name: 'Orion' })
+    await sleep(HOLD)
+    w.up('circle')
+    assert.equal(w.sent().length, 0, 'another question took its place')
+    await sleep(310)
+    w.tap('square')
+    await settle()
+    w.down('circle')
+    await sleep(HOLD)
+    w.up('circle')
+    assert.equal(w.sent().length, 0, 'it discarded the recording')
+    assert.equal(await w.listening(), false)
+  })
+})
+
+// ---- 9: stop
+
+const chats = ok({ chats: [{ id: 'home-1', title: 'Home', home: true }, { id: 'chat-2', title: 'Trip' }] })
+const agent = (kind: string, state: string, more = {}) => ok({ orcaSessionId: 'home-1', kind, places: [{ kind, state, ...more }] })
+
+test('9: Orca has no way to stop a bot chat: the panel says so and nothing pretends otherwise', async () => {
+  await withWalkie({ cli: (args) => (args[1] === 'chats' ? chats : args[1] === 'show' ? agent('chat', 'working') : undefined) }, async (w) => {
+    await w.show()
+    w.down('options')
+    await sleep(HOLD)
+    await settle()
+    w.up('options')
+    assert.match((await w.state()).notice ?? '', /Orca does not let a plugin stop Orion.*still working/i)
+    assert.ok(w.feedback.includes('blocked') && !w.feedback.includes('stopped'), w.feedback.join())
+    assert.equal(w.sent().length, 0, 'no message is sent in its place')
+    assert.ok(!w.calls.some((c) => c.includes('--interrupt')))
+  })
+})
+
+test('9: an agent in a terminal is interrupted, and it only says stopped once Orca shows it stopped', async () => {
+  for (const stops of [true, false]) {
+    let interrupted = false
+    await withWalkie(
+      {
+        cli: (args) => {
+          if (args[1] === 'chats') return chats
+          if (args.includes('--interrupt')) return (interrupted = true), ok({})
+          if (args[1] === 'show') return agent('terminal', interrupted && stops ? 'done' : 'working', { terminalHandle: 'term_9' })
+        }
+      },
+      async (w) => {
+        await w.show()
+        w.down('options')
+        await sleep(HOLD)
+        await sleep(stops ? 100 : 3_200)
+        const call = w.calls.find((c) => c.includes('--interrupt'))!
+        assert.deepEqual(call.slice(0, 5), ['terminal', 'send', '--terminal', 'term_9', '--interrupt'])
+        assert.match((await w.state()).notice ?? '', stops ? /Orion stopped/ : /still working/)
+        assert.equal(w.feedback.includes('stopped'), stops)
+      }
+    )
+  }
+})
+
+test('9: an agent that is not working, or cannot be asked about, is reported as that', async () => {
+  for (const [answer, says] of [[agent('chat', 'done'), /not working/], [refused('timeout', 'too slow'), /Could not.*too slow/]] as const) {
+    await withWalkie({ cli: (args) => (args[1] === 'chats' ? chats : args[1] === 'show' ? answer : undefined) }, async (w) => {
+      await w.show()
+      w.down('options')
+      await sleep(HOLD)
+      await settle()
+      assert.match((await w.state()).notice ?? '', says)
+    })
+  }
+})
+
+test('9: a short Options, or Create + Options in any order, stops nothing', async () => {
+  await withWalkie({}, async (w) => {
+    await w.show()
+    w.tap('options')
+    await sleep(HOLD)
+    w.down('create')
+    w.down('options')
+    await sleep(HOLD)
+    w.up('options')
+    w.up('create')
+    w.down('options')
+    await sleep(200)
+    w.down('create')
+    await sleep(100)
+    w.up('create')
+    await sleep(HOLD)
+    w.up('options')
+    assert.equal((await w.state()).notice, null)
+    assert.ok(!w.calls.some((c) => c[0] === 'agent'))
+  })
+})
+
+// ---- 10: the next question
+
+test('10: after an answer the next question shows at once, with its place among the pending ones', async () => {
+  await withWalkie({ items: [question('q1'), question('q2'), question('q3')] }, async (w) => {
+    await w.show()
+    assert.deepEqual([(await w.state()).ask?.eventId, (await w.state()).ask?.pending], ['q1', 3])
+    w.tap('cross')
+    await settle()
+    const ask = (await w.state()).ask
+    assert.deepEqual([ask?.eventId, ask?.pending], ['q2', 2])
+    // The thumb that answered the first does not answer the second.
+    await sleep(310)
+    w.tap('cross')
+    await settle()
+    assert.equal(w.sent().length, 1)
+    await sleep(400)
+    w.tap('cross')
+    await settle()
+    assert.equal(w.sent().length, 2)
+    assert.equal((await w.state()).ask?.eventId, 'q3')
+  })
+})
+
+test('10: a question asked while the last one was being answered shows without waiting for the next poll', async () => {
+  await withWalkie({ items: [question('q1')] }, async (w) => {
+    await w.show()
+    let answered = false
+    w.tap('cross')
+    w.world.items = [question('q1')]
+    await settle()
+    answered = w.sent().length === 1
+    assert.ok(answered)
+    w.world.items = [question('q2')]
+    const end = Date.now() + 3_000
+    while ((await w.state()).ask?.eventId !== 'q2') {
+      assert.ok(Date.now() < end, 'shown in under 3 s')
+      await sleep(50)
+    }
+  })
+})

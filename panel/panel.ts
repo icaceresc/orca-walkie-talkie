@@ -52,6 +52,7 @@ const talkLabel = $('talk-label')
 const voiceSelect = $<HTMLSelectElement>('voice')
 const askBox = $('ask')
 const askBot = $('ask-bot')
+const askPending = $('ask-pending')
 const askContext = $('ask-context')
 const askDecisions = $('ask-decisions')
 const askHint = $('ask-hint')
@@ -70,6 +71,9 @@ const GLYPH_SQUARE =
 
 const GLYPH_TRIANGLE =
   '<span class="glyph triangle mini" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M8 3.2l5 8.8H3z"/></svg></span>'
+
+const GLYPH_CIRCLE =
+  '<span class="glyph circle mini" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="8" cy="8" r="4.6"/></svg></span>'
 
 /** A bot's Orca picture (scaled small) and color; `null` image: it has none, the initial is shown. */
 type Portrait = { color: string | null; image: string | null }
@@ -300,11 +304,12 @@ function renderAsk(s: WalkieState, bot: string | null): void {
     askShown = ''
     return
   }
-  const signature = JSON.stringify([bot, ask.eventId, ask.decisions, ask.current, ask.cursor, lang])
+  const signature = JSON.stringify([bot, ask.eventId, ask.decisions, ask.current, ask.cursor, ask.pending, lang])
   if (signature === askShown) return
   if (!askShown || !askShown.includes(ask.eventId)) chime('answer')
   askShown = signature
   askBot.textContent = bot
+  askPending.textContent = ask.pending > 1 ? ` · ${t(lang, 'panel.askPending', { total: String(ask.pending) })}` : ''
   askContext.textContent = ask.context
   askContext.hidden = !ask.context
   const total = ask.decisions.length
@@ -410,7 +415,8 @@ function renderAsk(s: WalkieState, bot: string | null): void {
     total > 1 || d.options.length > 1 ? `<span class="ask-hint-item">↕${total > 1 ? '↔' : ''} ${t(lang, 'panel.askMove')}</span>` : '',
     ask.canAccept ? `<span class="ask-hint-item accept">${GLYPH_CROSS} ${t(lang, chooseText)}</span>` : '',
     d.multi && d.ticked.length ? `<span class="ask-hint-item">${GLYPH_TRIANGLE} ${t(lang, 'panel.askConfirm')}</span>` : '',
-    `<span class="ask-hint-item">${GLYPH_SQUARE} ${t(lang, ask.canAccept ? 'panel.askSpeak' : 'panel.askSpeakOrTap')}</span>`
+    `<span class="ask-hint-item">${GLYPH_SQUARE} ${t(lang, ask.canAccept ? 'panel.askSpeak' : 'panel.askSpeakOrTap')}</span>`,
+    `<span class="ask-hint-item">${GLYPH_CIRCLE} ${t(lang, 'panel.askNo')}</span>`
   ].join('')
 }
 
@@ -660,9 +666,8 @@ orca.plugin.on('partial', (payload) => {
   updateGuide()
 })
 const DONE_WORD = { discarded: 'panel.discarded', deleted: 'panel.deleted', stopped: 'panel.stopped' } as const
-orca.plugin.on('cancelled', (payload) => {
-  chime('cancel')
-  const said = t(lang, DONE_WORD[(payload as { what?: keyof typeof DONE_WORD }).what ?? 'discarded'] ?? 'panel.done')
+/** A word that shows for two seconds in the status line. */
+function flash(said: string): void {
   hint = said
   showStatus()
   setTimeout(() => {
@@ -671,6 +676,14 @@ orca.plugin.on('cancelled', (payload) => {
       showStatus()
     }
   }, 2000)
+}
+orca.plugin.on('cancelled', (payload) => {
+  chime('cancel')
+  flash(t(lang, DONE_WORD[(payload as { what?: keyof typeof DONE_WORD }).what ?? 'discarded'] ?? 'panel.done'))
+})
+orca.plugin.on('decided', () => {
+  chime('cancel')
+  flash(t(lang, 'panel.rejected'))
 })
 orca.plugin.on('phase', (payload) => setPhase((payload as { phase: string }).phase))
 orca.plugin.on('focus', (payload) => {

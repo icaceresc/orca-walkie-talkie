@@ -59,6 +59,8 @@ declare module 'orca' {
     listening: { on: boolean; local?: boolean }
     /** Cancel did something (recording discarded, draft deleted, reading stopped). */
     cancelled: { what?: 'discarded' | 'deleted' | 'stopped' }
+    /** A question was answered no (Circle held). */
+    decided: { what: 'rejected' }
     /** The local engine's microphone level while Talk records (RMS, 0..1). */
     level: { rms: number }
     /** What the local engine has heard so far in this recording. */

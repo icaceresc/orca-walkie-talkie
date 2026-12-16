@@ -25,7 +25,7 @@ import { join } from 'node:path'
 export type PadButton = 'square' | 'cross' | 'triangle' | 'circle' | 'l1' | 'r1' | 'l2' | 'r2' | 'create' | 'options' | 'touchpad' | 'up' | 'down' | 'left' | 'right'
 /** The four D-pad directions (the hat switch); a diagonal is two of them. */
 export const DPAD: readonly PadButton[] = ['up', 'right', 'down', 'left']
-export type PadFeedback = 'listening' | 'transcribing' | 'thinking' | 'ready' | 'cancelled' | 'accepted' | 'switched' | 'blocked' | 'idle'
+export type PadFeedback = 'listening' | 'transcribing' | 'thinking' | 'ready' | 'cancelled' | 'accepted' | 'rejected' | 'stopped' | 'switched' | 'blocked' | 'idle'
 export type Transport = 'usb' | 'bt'
 /** A button went down; `foreground`/`orcaFront`: the window in front at that moment. */
 export type PadPress = { button: PadButton; foreground: string; orcaFront: boolean }
@@ -247,6 +247,10 @@ export const PATTERNS: Record<Exclude<PadFeedback, 'idle'>, Pattern> = {
   ready: { light: [0, 220, 80], holdMs: 2_500, pulses: [{ left: 0, right: 110, ms: 80 }, { left: 0, right: 110, ms: 80 }], gapMs: 90 },
   cancelled: { light: [255, 40, 0], holdMs: 1_200, pulses: [{ left: 110, right: 0, ms: 160 }], gapMs: 0 },
   accepted: { light: [0, 220, 80], holdMs: 800, pulses: [{ left: 0, right: 140, ms: 70 }], gapMs: 0 },
+  // No: red and two long low pulses, nothing like the short high one of a yes.
+  rejected: { light: [255, 0, 40], holdMs: 1_200, pulses: [{ left: 150, right: 0, ms: 180 }, { left: 150, right: 0, ms: 180 }], gapMs: 110 },
+  // The agent really stopped: white and three taps.
+  stopped: { light: [255, 255, 255], holdMs: 1_200, pulses: [{ left: 90, right: 90, ms: 70 }, { left: 90, right: 90, ms: 70 }, { left: 90, right: 90, ms: 70 }], gapMs: 70 },
   // L1 / R1: a barely-there tick, so the thumb knows the bot changed.
   switched: { light: [170, 170, 255], holdMs: 600, pulses: [{ left: 0, right: 50, ms: 45 }], gapMs: 0 },
   // A press that could do nothing (nothing to send, nothing to cancel): amber and two short taps.

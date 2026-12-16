@@ -38,6 +38,8 @@ export type Mail = {
   text: string
 }
 export type Chat = { id: string; title: string; lastActivityAt: number; home: boolean; closed: boolean }
+/** An agent as `orca agent show` gives it; `terminal`: the handle of the terminal it runs in (null: a chat). */
+export type AgentPlace = { state: string | null; terminal: string | null }
 /** One choice button of a "Needs you" question; `recommended` is the one the bot marked. */
 export type AskOption = { label: string; recommended: boolean }
 /** One question of a card; `multi`: Orca lets the owner pick several of its options in one reply. */
@@ -235,6 +237,14 @@ export function parseChats(result: Record<string, Json>): Chat[] {
   })
 }
 
+export function parseAgentPlace(result: Record<string, Json>): AgentPlace {
+  const places = (Array.isArray(result.places) ? result.places : []).filter(isObject)
+  const place = places.find((p) => p.state === 'working') ?? places[0] ?? {}
+  // Only an agent that runs in a terminal has a handle; a chat has none.
+  const terminal = (str(place.kind) ?? str(result.kind)) === 'terminal' ? Object.values(place).find((v) => typeof v === 'string' && v.startsWith('term_')) : null
+  return { state: str(place.state), terminal: str(terminal) }
+}
+
 /** The questions in an `orca bot item list --status needs-you` answer (items without one are skipped). */
 export function parseAsks(result: Record<string, Json>, bot: string): Ask[] {
   const items = Array.isArray(result.items) ? result.items : []
@@ -305,6 +315,16 @@ export class OrcaCli {
   /** The questions `bot` has put to its owner and nobody answered (items in "Needs you"). */
   async listAsks(bot: string): Promise<Ask[]> {
     return parseAsks(await this.call(['bot', 'item', 'list', '--bot', bot, '--everyone', '--status', 'needs-you'], 'bot item list'), bot)
+  }
+
+  /** What the agent of a chat is doing, and where. */
+  async agentPlace(chatId: string): Promise<AgentPlace> {
+    return parseAgentPlace(await this.call(['agent', 'show', `orca_session_id:${chatId}`], 'agent show'))
+  }
+
+  /** Interrupts the turn of an agent that runs in a terminal. Orca has no command for a chat (`--interrupt` elsewhere only takes a worker's dispatch). */
+  async interruptTerminal(handle: string): Promise<void> {
+    await this.call(['terminal', 'send', '--terminal', handle, '--interrupt'], 'terminal send --interrupt')
   }
 
   /** Opens a mailbox terminal and answers its handle. */
