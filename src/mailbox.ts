@@ -24,7 +24,7 @@ import { DEAD_MAILBOX_CODES, type Mail } from './bots.ts'
 export type MailboxCli = {
   createMailbox(): Promise<string>
   closeMailbox(handle: string): Promise<'closed' | 'gone'>
-  send(request: { from: string; bot: string; subject: string; body: string; chat?: string }): Promise<string>
+  send(request: { from: string; bot: string; on?: string; subject: string; body: string; chat?: string }): Promise<string>
   peek(handle: string, waitMs: number, signal?: AbortSignal): Promise<Mail[]>
   consume(handle: string): Promise<Mail[]>
 }
@@ -32,8 +32,12 @@ export type StorePort = { get(key: string): Promise<unknown>; set(key: string, v
 export type Timer = { cancel(): void }
 
 export type ChatMode = 'home' | 'dedicated'
+/** Where a bot of a paired server is reached. */
+export type RemoteBot = { name: string; id: string; on: string }
 export type PendingRequest = {
+  /** The bot's key (src/bots.ts botKey): its name, for a bot of this computer. */
   bot: string
+  remote?: RemoteBot
   at: number
   /** The mailbox it was sent from; its answer can only arrive there. */
   mailbox: string
@@ -127,6 +131,8 @@ function bounded(promise: Promise<unknown>, ms: number): Promise<unknown> {
   return Promise.race([promise.catch(() => {}), new Promise((r) => setTimeout(r, ms).unref?.())])
 }
 
+type AskRequest = { bot: string; remote?: RemoteBot; subject: string; body: string; chatMode: ChatMode; chatId: string | null }
+const sendTo = (r: { bot: string; remote?: RemoteBot }) => (r.remote ? { bot: r.remote.id, on: r.remote.on } : { bot: r.bot })
 const sameBot = (a: string | null, b: string) => !!a && a.toLowerCase() === b.toLowerCase()
 const capMail = (m: Mail): Mail => (m.text.length > MAX_TEXT ? { ...m, text: m.text.slice(0, MAX_TEXT) } : m)
 
@@ -369,7 +375,7 @@ export class Mailbox {
    * send it is never repeated: if the journal write then fails, the question stays registered in
    * memory (and is written with the next commit) and the answer is still awaited.
    */
-  async ask(request: { bot: string; subject: string; body: string; chatMode: ChatMode; chatId: string | null }): Promise<string> {
+  async ask(request: AskRequest): Promise<string> {
     if (this.stopping) throw new ShuttingDown(this.lang())
     const run = this.askTracked(request)
     this.asks.add(run)
@@ -380,7 +386,7 @@ export class Mailbox {
     }
   }
 
-  private async askTracked(request: { bot: string; subject: string; body: string; chatMode: ChatMode; chatId: string | null }): Promise<string> {
+  private async askTracked(request: AskRequest): Promise<string> {
     await this.ready
     if (!this.loaded) throw new Error('storage is not readable yet; try again')
     const newChat = request.chatMode === 'dedicated' && !request.chatId
@@ -396,7 +402,7 @@ export class Mailbox {
         try {
           messageId = await this.cli.send({
             from,
-            bot: request.bot,
+            ...sendTo(request),
             subject: request.subject,
             body: request.body,
             chat: request.chatMode === 'dedicated' ? (request.chatId ?? 'new') : undefined
@@ -412,7 +418,7 @@ export class Mailbox {
           }
           throw error
         }
-        const pending: PendingRequest = { bot: request.bot, at: this.now(), mailbox: from, chatMode: request.chatMode, chatId: request.chatId, subject: request.subject, body: request.body.slice(0, MAX_TEXT) }
+        const pending: PendingRequest = { bot: request.bot, at: this.now(), mailbox: from, chatMode: request.chatMode, chatId: request.chatId, subject: request.subject, body: request.body.slice(0, MAX_TEXT), ...(request.remote ? { remote: request.remote } : {}) }
         const accepted = await this.commit((j) => {
           j.pending[messageId] = pending
           this.pruneHeld(j)
@@ -508,7 +514,7 @@ export class Mailbox {
         const from = await this.lock(() => this.open())
         const messageId = await this.cli.send({
           from,
-          bot: p.bot,
+          ...sendTo(p),
           subject: p.subject ?? '',
           body: p.body,
           chat: p.chatMode === 'dedicated' ? (p.chatId ?? 'new') : undefined
@@ -565,7 +571,7 @@ export class Mailbox {
   }
 
   private matches(m: Mail, request: PendingRequest): boolean {
-    if (!sameBot(m.bot, request.bot)) return false
+    if (!sameBot(m.bot, request.remote?.name ?? request.bot) && !(request.remote && m.bot === request.remote.id)) return false
     if (request.chatId && m.chatId !== request.chatId) return false
     return true
   }
@@ -612,7 +618,7 @@ export class Mailbox {
   private async expireOld(): Promise<void> {
     const now = this.now()
     const late = Object.entries(this.j.pending).filter(([, p]) => now - p.at >= ANSWER_TIMEOUT_MS).map(([id]) => id)
-    await this.expire(late, (p) => t(this.lang(), 'err.noAnswer', { bot: p.bot, minutes: String(Math.round(ANSWER_TIMEOUT_MS / 60_000)) }), true)
+    await this.expire(late, (p) => t(this.lang(), 'err.noAnswer', { bot: p.remote?.name ?? p.bot, minutes: String(Math.round(ANSWER_TIMEOUT_MS / 60_000)) }), true)
     if (this.j.held.some((h) => now - h.at >= HOLD_MS)) await this.commit((j) => this.pruneHeld(j), true)
     if (late.length) this.events.changed()
   }

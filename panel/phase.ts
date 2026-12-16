@@ -166,7 +166,7 @@ export function hintFor(i: GuideInput, lang: Lang): string {
 
 /** One short plain line for what the selected bot is doing. */
 export function statusLine(s: WalkieState, listening: boolean, lang: Lang): string {
-  const bot = s.selected
+  const bot = s.bots.find((b) => b.key === s.selected)?.name ?? s.selected
   if (listening) return t(lang, 'status.listening')
   if (!bot) return t(lang, s.bots.length ? 'status.pickWithL1R1' : 'status.createBot')
   switch (s.status) {

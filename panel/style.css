@@ -1904,3 +1904,22 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
   user-select: none;
   z-index: 1;
 }
+
+/* The chat of the bot the next message goes to (L2 / R2 change it). */
+.chat-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--fg-soft);
+}
+.chat-row[hidden] { display: none; }
+.chat-row #chat-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-row .ask-step { width: auto; padding: 0 4px; flex: none; }

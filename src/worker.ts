@@ -135,7 +135,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       void orca.host
         .call('statusBar.update', {
           id: STATUS_ITEM,
-          text: `${state.selected ?? 'Walkie'}${state.status === 'idle' ? '' : t(state.lang, WORD[state.status])}`,
+          text: `${nameOf(state) || 'Walkie'}${state.status === 'idle' ? '' : t(state.lang, WORD[state.status])}`,
           tone: TONE[state.status],
           tooltip: `${PRODUCT}: ${state.detail} ${t(state.lang, 'cmd.pressTalk')}`
         })
@@ -144,6 +144,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     c.onFocus((request) => panels.post('focus', request))
     orca.settings.onDidChange(() => void c.reloadSettings())
 
+    const nameOf = (state: WalkieState) => state.bots.find((b) => b.key === state.selected)?.name ?? state.selected ?? ''
     /** `Walkie Talkie for Orca: <message>` in the interface language, for what a command answers. */
     const say = (key: MessageKey, vars?: Record<string, string>) => `${PRODUCT}: ${t(c.ui, key, vars)}`
     const last = new Map<string, number>()
@@ -196,7 +197,9 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     panels.handle('avatar.get', async ({ name }): Promise<AvatarInfo> => {
       // Only the bots Orca lists have a picture to give: the name is never a path.
       const who = String(name ?? '')
-      if (!c.state().bots.some((b) => b.name === who)) return { color: null, image: null }
+      const bot = c.state().bots.find((b) => b.key === who)
+      // The picture of a bot on a server is on that server: its initial is shown.
+      if (!bot || bot.server) return { color: null, image: null }
       try {
         return (await deps.avatar?.(who)) ?? { color: null, image: null }
       } catch {
@@ -263,8 +266,11 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     const askInView = () => (inView() && !justAppeared() ? (c.state().ask?.eventId ?? null) : null)
     panels.handle('ui.visible', ({ visible }) => {
       if ((visible === true) !== panelVisible) orca.log(`panel ${visible === true ? 'shown' : 'hidden'}`)
+      const opens = visible === true && !inView() && !listening && !finishing && !starting && !startingWin
       panelVisible = visible === true
       panelSeenAt = now()
+      // It starts on the main chat every time it opens (never in the middle of a message).
+      if (opens) c.mainChats()
       return { ok: true as const }
     })
 
@@ -417,7 +423,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         const { outcome, state } = await c.acceptAsk(eventId)
         if (outcome === 'answered') {
           padSay('accepted')
-          return t(c.ui, 'cmd.answered', { bot: state.selected ?? '' })
+          return t(c.ui, 'cmd.answered', { bot: nameOf(state) })
         }
         if (outcome === 'picked' || outcome === 'ticked') {
           padSay('switched')
@@ -494,6 +500,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       if (listening) return sendSpoken()
       // The last recording is still being turned into words: a new one now would mix with it.
       if (finishing) return say('cmd.finishing')
+      if (!inView()) c.mainChats()
       const asked = inView() ? c.state().ask?.eventId : undefined
       talkAsk = asked ? { bot: c.state().selected, eventId: asked } : null
       if (usesLocalStt()) return talkLocal(stt!)
@@ -588,6 +595,17 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       padSay(after && after !== before ? 'switched' : 'blocked')
       return after ?? t(c.ui, 'panel.noBots')
     }
+    /** L2 / R2: the previous or next chat of the bot, with the panel in view and no message half said. */
+    const stepChat = async (delta: number): Promise<WalkieState> => {
+      if (!inView() || listening || finishing || starting || startingWin) {
+        padSay('blocked')
+        return c.state()
+      }
+      const { moved, state } = await c.stepChat(delta)
+      padSay(moved ? 'switched' : 'blocked')
+      return state
+    }
+    panels.handle('chat.step', ({ delta }) => stepChat(Number(delta) < 0 ? -1 : 1))
     /** One function per action, shared by Orca's commands and the F14-F19 keys. */
     const actions: Record<Exclude<HotkeyAction, 'open'>, () => Promise<string>> = {
       talk,
@@ -756,6 +774,10 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       if (press.button === 'create') return endHold('options', false) // Create + Options opens Orca (a key mapper's)
       if (press.button === 'options') {
         if (pad.onRelease && !held.has('create') && (press.orcaFront || overlay?.isOpen)) startHold('options', stopAgent)
+        return
+      }
+      if (press.button === 'l2' || press.button === 'r2') {
+        if (press.orcaFront || overlay?.isOpen) void stepChat(press.button === 'l2' ? -1 : 1)
         return
       }
       const action = PAD_ACTIONS[press.button]

@@ -23,7 +23,16 @@ export type RunOptions = { input?: string; timeoutMs: number; signal?: AbortSign
 /** Runs `orca <args>`; injectable so tests never touch the real CLI. */
 export type Runner = (args: string[], options: RunOptions) => Promise<RunResult>
 
-export type Bot = { name: string; id: string; paused: boolean; specialty: string }
+export type Bot = {
+  name: string
+  id: string
+  paused: boolean
+  specialty: string
+  /** The paired Orca server the bot lives on (its shown name, and what the CLI calls it); absent: this computer. */
+  server?: { name: string; on: string }
+}
+/** Names a bot among all, two with the same name included: the name here, `name@server` for one on a server. */
+export const botKey = (b: Pick<Bot, 'name' | 'server'>): string => (b.server ? `${b.name}@${b.server.on}` : b.name)
 export type Mail = {
   messageId: string
   /** True only for a bot's answer (`payload.botAnswer`); other mail is never taken as one. */
@@ -184,7 +193,9 @@ export function parseBots(result: Record<string, Json>): Bot[] {
   return list.filter(isObject).flatMap((b) => {
     const name = str(b.name)
     if (!name) return []
-    return [{ name, id: str(b.id) ?? name, paused: b.paused === true, specialty: str(b.specialty) ?? '' }]
+    const on = isObject(b.server) ? (str(b.server.on) ?? str(b.server.name)) : null
+    const server = on && isObject(b.server) ? { name: str(b.server.name) ?? on, on } : null
+    return [{ name, id: str(b.id) ?? name, paused: b.paused === true, specialty: str(b.specialty) ?? '', ...(server ? { server } : {}) }]
   })
 }
 
@@ -277,7 +288,10 @@ export function parseAsks(result: Record<string, Json>, bot: string): Ask[] {
 
 // ---------------------------------------------------------------------------------------------
 
-export type SendRequest = { from: string; bot: string; subject: string; body: string; chat?: string }
+/** `bot`: a name, or an id with `on` (the paired server it lives on). */
+export type SendRequest = { from: string; bot: string; on?: string; subject: string; body: string; chat?: string }
+
+const at = (server?: string): string[] => (server ? ['--environment', server] : [])
 
 export type OrcaCliOptions = {
   run: Runner
@@ -308,23 +322,24 @@ export class OrcaCli {
     return parseBots(await this.call(['bot', 'list'], 'bot list'))
   }
 
-  async listChats(bot: string): Promise<Chat[]> {
-    return parseChats(await this.call(['bot', 'chats', '--bot', bot], 'bot chats'))
+  /** `server` (here and below): the paired server to ask, with the bot's id; absent, this computer. */
+  async listChats(bot: string, server?: string): Promise<Chat[]> {
+    return parseChats(await this.call(['bot', 'chats', '--bot', bot, ...at(server)], 'bot chats'))
   }
 
   /** The questions `bot` has put to its owner and nobody answered (items in "Needs you"). */
-  async listAsks(bot: string): Promise<Ask[]> {
-    return parseAsks(await this.call(['bot', 'item', 'list', '--bot', bot, '--everyone', '--status', 'needs-you'], 'bot item list'), bot)
+  async listAsks(bot: string, server?: string): Promise<Ask[]> {
+    return parseAsks(await this.call(['bot', 'item', 'list', '--bot', bot, '--everyone', '--status', 'needs-you', ...at(server)], 'bot item list'), bot)
   }
 
   /** What the agent of a chat is doing, and where. */
-  async agentPlace(chatId: string): Promise<AgentPlace> {
-    return parseAgentPlace(await this.call(['agent', 'show', `orca_session_id:${chatId}`], 'agent show'))
+  async agentPlace(chatId: string, server?: string): Promise<AgentPlace> {
+    return parseAgentPlace(await this.call(['agent', 'show', `orca_session_id:${chatId}`, ...at(server)], 'agent show'))
   }
 
   /** Interrupts the turn of an agent that runs in a terminal. Orca has no command for a chat (`--interrupt` elsewhere only takes a worker's dispatch). */
-  async interruptTerminal(handle: string): Promise<void> {
-    await this.call(['terminal', 'send', '--terminal', handle, '--interrupt'], 'terminal send --interrupt')
+  async interruptTerminal(handle: string, server?: string): Promise<void> {
+    await this.call(['terminal', 'send', '--terminal', handle, '--interrupt', ...at(server)], 'terminal send --interrupt')
   }
 
   /** Opens a mailbox terminal and answers its handle. */
@@ -351,6 +366,8 @@ export class OrcaCli {
     const args = ['orchestration', 'send', '--to', `bot:${request.bot}`, '--type', 'question', '--subject', request.subject,
       '--body-file', '-', '--from', request.from]
     if (request.chat) args.push('--chat', request.chat)
+    // This computer's Orca carries it, and the answer comes back to this mailbox.
+    if (request.on) args.push('--on', request.on)
     return parseMessageId(await this.call(args, 'send', { input: request.body }))
   }
 

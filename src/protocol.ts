@@ -20,7 +20,7 @@ declare module 'orca' {
     /** `eventId`: the question on the panel's screen (null: none), the only one these words may answer. */
     send: { input: { text: string; revision: number; eventId?: string | null }; output: { outcome: SendOutcome; state: WalkieState } }
     /** The panel handled a focus request (`focused` says whether its box got focus). */
-    /** A bot's avatar (the picture Orca shows) and color. */
+    /** A bot's avatar (the picture Orca shows) and color; `name`: its key, as in the next ones. */
     'avatar.get': { input: { name: string }; output: AvatarInfo }
     /** Gives a bot a voice (an id from WalkieState.voiceOptions) and plays a sample. */
     'voice.set': { input: { bot: string; voice: string }; output: WalkieState }
@@ -45,6 +45,8 @@ declare module 'orca' {
     /** Cancel: discards the recording, else deletes the unsent draft, else stops the reading. */
     cancel: { output: WalkieState }
     'bot.step': { input: { delta: number }; output: WalkieState }
+    /** L2 / R2: the previous (-1) or next chat of the selected bot. */
+    'chat.step': { input: { delta: number }; output: WalkieState }
     'bot.select': { input: { name: string }; output: WalkieState }
     'autoRead.set': { input: { value: boolean }; output: WalkieState }
     'notice.dismiss': { output: WalkieState }

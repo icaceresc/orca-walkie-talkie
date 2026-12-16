@@ -43,10 +43,10 @@ export function defaultVoiceFor(bot: string): string {
   return VOICES[h].id
 }
 
-/** The bot's voice id: its saved choice if valid, else its starting voice. */
-export function voiceFor(bot: string, chosen: Record<string, string>): string {
-  const own = chosen[bot]
-  return isVoice(own) ? own : defaultVoiceFor(bot)
+/** The bot's voice id: its saved choice if valid (`key`; else the one saved by its `name`), else its starting voice. */
+export function voiceFor(key: string, chosen: Record<string, string>, name = key): string {
+  const own = [chosen[key], chosen[name]].find(isVoice)
+  return own ?? defaultVoiceFor(name)
 }
 
 /** The Edge voice for `lang` in the bot's voice pair. */

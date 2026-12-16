@@ -5,7 +5,7 @@
  * `onFocus`. src/worker.ts wires it to Orca; another host (a game overlay) can wire it too.
  * Nothing here imports `orca`, the panel or the host API.
  */
-import type { AgentPlace, Ask, Bot, Chat } from './bots.ts'
+import { botKey, type AgentPlace, type Ask, type Bot, type Chat } from './bots.ts'
 import { Mailbox, sleep, type MailboxCli, type StorePort, type StoredAnswer, type Timer } from './mailbox.ts'
 import { detectLang, speakable, subjectOf, type Lang } from './text.ts'
 import { edgeVoice, isVoice, sampleFor, VOICES, voiceFor, type VoiceOption } from './voices.ts'
@@ -15,7 +15,11 @@ export { ANSWER_TIMEOUT_MS, MAILBOX_GRACE_MS } from './mailbox.ts'
 
 export type Status = 'idle' | 'sending' | 'waiting' | 'speaking' | 'error'
 export type BotView = {
+  /** Names the bot among all (two may share a name): what `selected`, `waitingFor` and the requests use. */
+  key: string
   name: string
+  /** The paired server it lives on; null: this computer. */
+  server: string | null
   specialty: string
   paused: boolean
   /** The id of the bot's voice (see src/voices.ts). */
@@ -47,6 +51,8 @@ export type AskView = {
   /** Cross can confirm: the chat to answer in is known and the current decision has options. */
   canAccept: boolean
 }
+/** The chat the next message goes to: its title and place among the bot's open chats (`total` 0: not read yet). */
+export type ChatView = { title: string; home: boolean; index: number; total: number }
 /** The last answer of a bot, as it arrived (Markdown). */
 export type AnswerView = { text: string; subject: string; at: number }
 /** Talk: the UI shows itself and focuses its message box (dictation is the person's Win+H). */
@@ -70,8 +76,10 @@ type AskNav = { eventId: string; current: number; cursor: number[]; picks: (stri
 
 export type WalkieState = {
   bots: BotView[]
-  /** The selected bot's name. */
+  /** The selected bot's key. */
   selected: string | null
+  /** The selected bot's chat; null with no bot. */
+  chat: ChatView | null
   draft: string
   /** The draft's revision (the UI's edit counter); a UI continues counting from it. */
   revision: number
@@ -162,12 +170,13 @@ export function readSettings(all: Record<string, unknown>): Settings {
 /** The CLI side: src/bots.ts OrcaCli fits it. */
 export type CliPort = MailboxCli & {
   listBots(): Promise<Bot[]>
-  listChats(bot: string): Promise<Chat[]>
+  /** `server` (here and below): the paired server to ask, with the bot's id as `bot`. */
+  listChats(bot: string, server?: string): Promise<Chat[]>
   /** The bot's open questions to its owner; absent in fakes that do not ask. */
-  listAsks?(bot: string): Promise<Ask[]>
+  listAsks?(bot: string, server?: string): Promise<Ask[]>
   /** What the agent of a chat is doing, and the interrupt of one that runs in a terminal. */
-  agentPlace?(chatId: string): Promise<AgentPlace>
-  interruptTerminal?(handle: string): Promise<void>
+  agentPlace?(chatId: string, server?: string): Promise<AgentPlace>
+  interruptTerminal?(handle: string, server?: string): Promise<void>
 }
 
 /** The voice: src/speech Narrator fits it. Settings carry the engine, voices, rate and volume. */
@@ -202,6 +211,8 @@ export const ASK_POLL_MS = 20_000
 const BOTS_RETRY_MS = 15_000
 /** After an answer the questions are read again at once and once more after this (a new one may follow). */
 export const ASK_AGAIN_MS = 2_000
+/** The chats of a bot are read again when they are older than this. */
+const CHATS_FRESH_MS = 30_000
 /** How long an interrupted agent gets to show it stopped, and how often it is asked. */
 const STOP_WAIT_MS = 3_000
 const STOP_CHECK_MS = 500
@@ -256,7 +267,12 @@ export class WalkieCore {
   private locale: string | null = null
   private speechQueue: Promise<unknown> = Promise.resolve()
   private disposed = false
-  /** Each bot's chosen voice (id), by bot name; a bot not here has its starting voice. */
+  /** The open chats of each bot besides its main one, newest first, and when they were read. */
+  private chatLists: Record<string, { at: number; list: Chat[] }> = {}
+  /** The chat picked for each bot; absent: its main one. Never saved: opening starts on the main chat. */
+  private chatPick: Record<string, { id: string; title: string }> = {}
+  private chatStepping = false
+  /** Each bot's chosen voice (id), by bot key; a bot not here has its starting voice. */
   private voices: Record<string, string> = {}
   /** The open questions of each bot to its owner, as last read from Orca; the first is the one shown. */
   private asks: Record<string, Ask[]> = {}
@@ -367,7 +383,7 @@ export class WalkieCore {
     // What was known when it last ran: shown at once while Orca (slow at times) answers; replaced by the first good read.
     const cached = await get<{ bots?: unknown; asks?: unknown }>('lastKnown', {})
     if (Array.isArray(cached?.bots)) {
-      this.bots = cached.bots.filter((b): b is Bot => !!b && typeof b === 'object' && typeof (b as Bot).name === 'string').map((b) => ({ name: b.name, id: String(b.id ?? ''), paused: b.paused === true, specialty: String(b.specialty ?? '') }))
+      this.bots = cached.bots.filter((b): b is Bot => !!b && typeof b === 'object' && typeof (b as Bot).name === 'string').map((b) => ({ name: b.name, id: String(b.id ?? ''), paused: b.paused === true, specialty: String(b.specialty ?? ''), ...(typeof b.server?.on === 'string' ? { server: { name: String(b.server.name ?? b.server.on), on: b.server.on } } : {}) }))
     }
     if (cached?.asks && typeof cached.asks === 'object') {
       for (const [bot, a] of Object.entries(cached.asks as Record<string, unknown>)) {
@@ -416,7 +432,7 @@ export class WalkieCore {
       if (this.selected) await this.refreshAsk(this.selected)
       // The other bots' open questions too, a few per poll (a slow Orca makes each read slow): what is
       // known stays on screen when a read fails, and a card never goes empty because Orca was busy.
-      const others = this.bots.filter((b) => !b.paused && b.name !== this.selected).map((b) => b.name)
+      const others = this.bots.filter((b) => !b.paused && botKey(b) !== this.selected).map(botKey)
       for (let i = 0; i < Math.min(OTHER_ASKS_PER_POLL, others.length) && !this.disposed; i++) {
         await this.refreshAsk(others[(this.pollCursor + i) % others.length])
       }
@@ -490,13 +506,13 @@ export class WalkieCore {
       detail = t(ui, this.bots.length ? 'detail.pick' : 'detail.noBots')
     } else if (this.speakingBot === bot) {
       status = 'speaking'
-      detail = t(ui, 'detail.reading', { bot })
+      detail = t(ui, 'detail.reading', { bot: this.nameOf(bot) })
     } else if (this.sendingBot === bot) {
       status = 'sending'
-      detail = t(ui, 'detail.sending', { bot })
+      detail = t(ui, 'detail.sending', { bot: this.nameOf(bot) })
     } else if (this.mailbox.pendingBots().includes(bot)) {
       status = 'waiting'
-      detail = t(ui, 'detail.waiting', { bot })
+      detail = t(ui, 'detail.waiting', { bot: this.nameOf(bot) })
     } else if (this.errors[bot]) {
       status = 'error'
       detail = this.errors[bot]
@@ -506,13 +522,16 @@ export class WalkieCore {
     const focus = this.focus && this.now() - this.focus.at < FOCUS_TTL_MS ? this.focus : null
     return {
       bots: this.bots.map((b): BotView => ({
+        key: botKey(b),
         name: b.name,
+        server: b.server?.name ?? null,
         specialty: b.specialty,
         paused: b.paused,
-        voice: voiceFor(b.name, this.voices),
-        asking: !!this.askOf(b.name)
+        voice: voiceFor(botKey(b), this.voices, b.name),
+        asking: !!this.asks[botKey(b)]?.length
       })),
       selected: bot,
+      chat: bot ? this.chatView(bot) : null,
       draft: this.draft,
       revision: this.draftRev,
       lang: ui,
@@ -546,9 +565,10 @@ export class WalkieCore {
   /** The selected bot is one of the known ones; else the first active one. */
   private pickDefault(): void {
     if (!this.bots.length) return // nothing known: what was selected stays until the bots are known
-    const names = this.bots.map((b) => b.name)
-    if (!this.selected || !names.includes(this.selected)) {
-      this.selected = this.bots.find((b) => !b.paused)?.name ?? this.bots[0]?.name ?? null
+    if (!this.selected || !this.find(this.selected)) {
+      // One saved by its name alone is the bot with that name, if it moved to a server.
+      const bot = this.bots.find((b) => b.name === this.selected) ?? this.bots.find((b) => !b.paused) ?? this.bots[0]
+      this.selected = botKey(bot)
       this.save('selected', this.selected)
     }
   }
@@ -589,7 +609,28 @@ export class WalkieCore {
 
   /** Names of the bots, for the transcriber's vocabulary. */
   get botNames(): string[] {
-    return this.bots.map((b) => b.name)
+    return [...new Set(this.bots.map((b) => b.name))]
+  }
+
+  private find(key: string): Bot | undefined {
+    return this.bots.find((b) => botKey(b) === key)
+  }
+
+  /** What the bot is called on screen and aloud. */
+  private nameOf(key: string): string {
+    return this.find(key)?.name ?? key
+  }
+
+  /** How the CLI's reads name the bot: its name here, or its id and its server. */
+  private where(key: string): [string, string?] {
+    const bot = this.find(key)
+    return bot?.server ? [bot.id, bot.server.on] : [key]
+  }
+
+  /** How mail to the bot is addressed. */
+  private addressOf(key: string): { bot: string; remote?: { name: string; id: string; on: string } } {
+    const bot = this.find(key)
+    return bot?.server ? { bot: key, remote: { name: bot.name, id: bot.id, on: bot.server.on } } : { bot: key }
   }
 
   // ---------------------------------------------------------------- bots
@@ -607,23 +648,80 @@ export class WalkieCore {
     if (!this.bots.length) await this.refreshBots().catch(() => {})
     const active = this.bots.filter((b) => !b.paused)
     if (!active.length) return this.changed()
-    const at = active.findIndex((b) => b.name === this.selected)
+    const at = active.findIndex((b) => botKey(b) === this.selected)
     const next = active[(((at < 0 ? 0 : at + delta) % active.length) + active.length) % active.length]
-    return this.select(next.name, true)
+    return this.select(botKey(next), true)
   }
 
-  select(name: string, announce = false): WalkieState {
-    const bot = this.bots.find((b) => b.name === name)
+  select(key: string, announce = false): WalkieState {
+    const bot = this.find(key)
     if (!bot) return this.changed()
-    this.selected = bot.name
-    this.save('selected', bot.name)
+    this.selected = key
+    this.save('selected', key)
     if (announce) {
       // Switching cancels what is reading and anything queued, then says the new name.
       this.stop()
-      void this.say(bot.name, detectLang(bot.specialty, this.ui), null, bot.name)
+      const twin = bot.server && this.bots.some((b) => b !== bot && b.name === bot.name)
+      void this.say(twin ? `${bot.name}, ${bot.server!.name}` : bot.name, detectLang(bot.specialty, this.ui), null, key)
     }
     // The new bot's open question (read aloud right after its name, once).
-    void this.refreshAsk(bot.name)
+    void this.refreshAsk(key)
+    return this.changed()
+  }
+
+  // ---------------------------------------------------------------- chats
+
+  private chatView(bot: string): ChatView {
+    const list = this.chatLists[bot]?.list
+    const pick = this.chatPick[bot]
+    const main = this.settings.chat === 'dedicated' ? 'Walkie' : t(this.ui, 'chat.main')
+    return { title: pick ? pick.title || t(this.ui, 'chat.untitled') : main, home: !pick, index: pick ? (list ?? []).findIndex((c) => c.id === pick.id) + 1 : 0, total: list ? list.length + 1 : 0 }
+  }
+
+  /** L2 / R2: the previous or next open chat of the bot; the main one first, then the newest. Says its title. */
+  async stepChat(delta: number): Promise<{ moved: boolean; state: WalkieState }> {
+    const bot = this.selected
+    if (!bot || this.chatStepping || this.sendingBot || this.answering || this.dictating) return { moved: false, state: this.changed() }
+    this.chatStepping = true
+    try {
+      const list = await this.openChats(bot)
+      if (this.selected !== bot || this.dictating) return { moved: false, state: this.changed() }
+      if (!list.length) {
+        this.showNotice(t(this.ui, 'notice.oneChat', { bot: this.nameOf(bot) }))
+        return { moved: false, state: this.state() }
+      }
+      const n = list.length + 1
+      const at = list.findIndex((c) => c.id === this.chatPick[bot]?.id) + 1
+      const next = (((at + delta) % n) + n) % n
+      if (next === 0) delete this.chatPick[bot]
+      else this.chatPick[bot] = { id: list[next - 1].id, title: list[next - 1].title }
+      const { title } = this.chatView(bot)
+      this.stop()
+      void this.say(title, detectLang(title, this.ui), null, bot)
+      this.announce(bot)
+      return { moved: true, state: this.changed() }
+    } catch (error) {
+      this.showNotice(t(this.ui, 'notice.chatsFailed', { bot: this.nameOf(bot), error: (error as Error).message }))
+      return { moved: false, state: this.state() }
+    } finally {
+      this.chatStepping = false
+    }
+  }
+
+  private async openChats(bot: string): Promise<Chat[]> {
+    const known = this.chatLists[bot]
+    if (known && this.now() - known.at < CHATS_FRESH_MS) return known.list
+    const main = this.settings.chat === 'dedicated' ? this.mailbox.chats[bot] : undefined
+    const list = (await this.deps.cli.listChats(...this.where(bot)))
+      .filter((c) => !c.closed && (this.settings.chat === 'dedicated' ? c.id !== main : !c.home))
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
+    this.chatLists[bot] = { at: this.now(), list }
+    return list
+  }
+
+  /** The panel opens: every bot is on its main chat again. */
+  mainChats(): WalkieState {
+    this.chatPick = {}
     return this.changed()
   }
 
@@ -661,17 +759,18 @@ export class WalkieCore {
     this.changed()
     try {
       const lang = detectLang(message, this.ui)
-      const chatMode = this.settings.chat
-      const chatId = chatMode === 'dedicated' ? await this.dedicatedChat(bot) : null
+      const picked = this.chatPick[bot]?.id ?? null
+      const chatMode = picked ? 'dedicated' : this.settings.chat
+      const chatId = picked ?? (chatMode === 'dedicated' ? await this.dedicatedChat(bot) : null)
       if (chatMode === 'dedicated' && !chatId && this.mailbox.awaitingNewChat(bot)) {
         // A second "new chat" before the first is answered would split the conversation.
         this.sendingBot = null
         this.sentRev = claimed
-        this.notice = t(this.ui, 'err.waitFirst', { bot })
+        this.notice = t(this.ui, 'err.waitFirst', { bot: this.nameOf(bot) })
         return { outcome: 'wait', state: this.changed() }
       }
       await this.mailbox.ask({
-        bot,
+        ...this.addressOf(bot),
         subject: chatMode === 'dedicated' && !chatId ? 'Walkie' : subjectOf(message),
         body: this.settings.spokenHint ? `${HINT[lang]}\n\n${message}` : message,
         chatMode,
@@ -688,7 +787,9 @@ export class WalkieCore {
       this.sendingBot = null
       // Not sent: the same text can be sent again.
       this.sentRev = claimed
-      return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.sendFailed', { bot, error: (error as Error).message })) }
+      // The chat may have been closed: they are read again at the next step.
+      delete this.chatLists[bot]
+      return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.sendFailed', { bot: this.nameOf(bot), error: (error as Error).message })) }
     }
   }
 
@@ -697,7 +798,7 @@ export class WalkieCore {
     const known = this.mailbox.chats[bot]
     if (!known) return null
     try {
-      const chat = (await this.deps.cli.listChats(bot)).find((c) => c.id === known)
+      const chat = (await this.deps.cli.listChats(...this.where(bot))).find((c) => c.id === known)
       if (chat && !chat.closed && !chat.home) return known
       this.log(`dedicated chat ${known} of ${bot} is ${chat ? (chat.home ? 'its Home Chat' : 'closed') : 'gone'}; a new one will be made`)
       await this.mailbox.dropChat(bot)
@@ -744,7 +845,7 @@ export class WalkieCore {
     // A text with no clear language is read in the interface language (the owner's).
     const lang = detectLang(full, this.ui)
     const spoken = speakable(full, lang)
-    return this.say(named ? `${bot}: ${spoken}` : spoken, lang, bot)
+    return this.say(named ? `${this.nameOf(bot)}: ${spoken}` : spoken, lang, bot)
   }
 
   /**
@@ -792,8 +893,8 @@ export class WalkieCore {
     if (!bot) return this.changed()
     if (!this.mailbox.answers[bot]) {
       // In the language of the bot (a Spanish bot is not answered in English).
-      const lang = detectLang(this.bots.find((b) => b.name === bot)?.specialty ?? '', this.ui)
-      void this.say(t(lang, 'say.noAnswer', { bot }), lang, null)
+      const lang = detectLang(this.find(bot)?.specialty ?? '', this.ui)
+      void this.say(t(lang, 'say.noAnswer', { bot: this.nameOf(bot) }), lang, null)
     }
     else void this.read(bot)
     return this.changed()
@@ -801,7 +902,8 @@ export class WalkieCore {
 
   /** The settings for reading as `bot`: its voice in Spanish and the paired one in English. */
   private voiceSettings(bot: string | null): Settings {
-    const id = voiceFor(bot ?? this.selected ?? '', this.voices)
+    const key = bot ?? this.selected ?? ''
+    const id = voiceFor(key, this.voices, this.nameOf(key))
     return { ...this.settings, voiceEs: edgeVoice(id, 'es'), voiceEn: edgeVoice(id, 'en'), ui: this.ui }
   }
 
@@ -809,11 +911,11 @@ export class WalkieCore {
 
   /** Gives `bot` the voice `id` (one of VOICES), remembers it and lets it say a sample. */
   setVoice(bot: string, id: string): WalkieState {
-    if (!this.bots.some((b) => b.name === bot) || !isVoice(id)) return this.changed()
+    if (!this.find(bot) || !isVoice(id)) return this.changed()
     this.voices[bot] = id
     this.save('voices', this.voices)
     this.stop()
-    void this.say(sampleFor(bot, this.ui), this.ui, null, bot)
+    void this.say(sampleFor(this.nameOf(bot), this.ui), this.ui, null, bot)
     return this.changed()
   }
 
@@ -880,9 +982,16 @@ export class WalkieCore {
 
   // ---------------------------------------------------------------- questions (Needs you)
 
+  /** The open questions of `bot`; in a chat that was picked, only the ones of that chat. */
+  private asksOf(bot: string): Ask[] {
+    const pick = this.chatPick[bot]
+    const all = this.asks[bot] ?? []
+    return pick ? all.filter((a) => a.chatId === pick.id) : all
+  }
+
   /** The question of `bot` that is shown. */
   private askOf(bot: string): Ask | null {
-    return this.asks[bot]?.[0] ?? null
+    return this.asksOf(bot)[0] ?? null
   }
 
   private askView(bot: string): AskView | null {
@@ -903,7 +1012,7 @@ export class WalkieCore {
       })),
       current: nav.current,
       cursor: nav.cursor[nav.current] ?? -1,
-      pending: this.asks[bot].length,
+      pending: this.asksOf(bot).length,
       canAccept: ask.chatId !== null && !!current && current.options.length > 0 && (nav.cursor[nav.current] ?? -1) >= 0
     }
   }
@@ -947,7 +1056,7 @@ export class WalkieCore {
     if (!list) return null
     const seq = (this.askSeq[bot] = (this.askSeq[bot] ?? 0) + 1)
     try {
-      const open = (await list.call(this.deps.cli, bot)).filter((a) => !this.answered.has(a.eventId))
+      const open = (await list.call(this.deps.cli, ...this.where(bot))).filter((a) => !this.answered.has(a.eventId))
       if (seq < (this.askApplied[bot] ?? 0)) return this.askOf(bot)
       this.askApplied[bot] = seq
       const before = this.askOf(bot)
@@ -962,7 +1071,7 @@ export class WalkieCore {
         this.saveLastKnown()
         this.changed()
       }
-      return ask
+      return this.askOf(bot)
     } catch (error) {
       this.log(`questions of ${bot} unavailable: ${(error as Error).message}`)
       if (strict) throw error
@@ -977,7 +1086,7 @@ export class WalkieCore {
     this.announced.add(ask.eventId)
     if (!this.settings.autoRead) return
     const lang = detectLang(ask.decisions.map((d) => d.question).join(' ') || ask.context, this.ui)
-    void this.say(speakable(askLine(bot, ask, lang), lang), lang, bot, bot, () => this.askOf(bot)?.eventId === ask.eventId)
+    void this.say(speakable(askLine(this.nameOf(bot), ask, lang), lang), lang, bot, bot, () => this.askOf(bot)?.eventId === ask.eventId)
   }
 
   /** Says `text` at once (a move on a question), in the question's language, when reading aloud is on. */
@@ -1162,7 +1271,7 @@ export class WalkieCore {
     try {
       fresh = await this.refreshAsk(bot, true)
     } catch (error) {
-      return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.checkFailed', { bot, error: (error as Error).message })) }
+      return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.checkFailed', { bot: this.nameOf(bot), error: (error as Error).message })) }
     }
     if (this.selected !== bot || !fresh) return { outcome: 'none', state: this.changed() }
     if (fresh.eventId !== ask.eventId) {
@@ -1189,7 +1298,7 @@ export class WalkieCore {
     this.changed()
     try {
       await this.mailbox.ask({
-        bot,
+        ...this.addressOf(bot),
         subject: es ? `Re: ${ask.title || 'tu pregunta'}` : `Re: ${ask.title || 'your question'}`,
         body: this.settings.spokenHint ? `${HINT[lang]}\n\n${message}` : message,
         // The answer goes where the question was asked.
@@ -1198,7 +1307,7 @@ export class WalkieCore {
       })
     } catch (error) {
       this.sendingBot = null
-      return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.answerFailed', { bot, error: (error as Error).message })) }
+      return { outcome: 'failed', state: this.fail(bot, t(this.ui, 'err.answerFailed', { bot: this.nameOf(bot), error: (error as Error).message })) }
     }
     this.sendingBot = null
     this.markAnswered(ask.eventId)
@@ -1221,24 +1330,26 @@ export class WalkieCore {
    */
   async stopAgent(): Promise<StopOutcome> {
     const bot = this.selected
+    const name = bot ? this.nameOf(bot) : ''
     const { agentPlace, interruptTerminal } = this.deps.cli
     if (!bot) return { outcome: 'no-bot', bot: '' }
-    if (!agentPlace || !interruptTerminal) return { outcome: 'unsupported', bot }
-    const look = (chatId: string) => agentPlace.call(this.deps.cli, chatId)
+    if (!agentPlace || !interruptTerminal) return { outcome: 'unsupported', bot: name }
+    const [who, ...server] = this.where(bot)
+    const look = (chatId: string) => agentPlace.call(this.deps.cli, chatId, ...server)
     try {
-      const chatId = (await this.deps.cli.listChats(bot)).find((c) => c.home && !c.closed)?.id
+      const chatId = this.chatPick[bot]?.id ?? (await this.deps.cli.listChats(who, ...server)).find((c) => c.home && !c.closed)?.id
       if (!chatId) throw new Error(t(this.ui, 'err.noChat'))
       const agent = await look(chatId)
-      if (agent.state !== 'working') return { outcome: 'idle', bot }
-      if (!agent.terminal) return { outcome: 'unsupported', bot }
-      await interruptTerminal.call(this.deps.cli, agent.terminal)
+      if (agent.state !== 'working') return { outcome: 'idle', bot: name }
+      if (!agent.terminal) return { outcome: 'unsupported', bot: name }
+      await interruptTerminal.call(this.deps.cli, agent.terminal, ...server)
       for (let waited = 0; waited < STOP_WAIT_MS; waited += STOP_CHECK_MS) {
-        if ((await look(chatId)).state !== 'working') return { outcome: 'stopped', bot }
+        if ((await look(chatId)).state !== 'working') return { outcome: 'stopped', bot: name }
         await (this.deps.sleep ?? sleep)(STOP_CHECK_MS)
       }
-      return { outcome: 'unconfirmed', bot }
+      return { outcome: 'unconfirmed', bot: name }
     } catch (error) {
-      return { outcome: 'failed', bot, error: (error as Error).message }
+      return { outcome: 'failed', bot: name, error: (error as Error).message }
     }
   }
 

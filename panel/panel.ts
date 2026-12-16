@@ -2,7 +2,7 @@
 // that follows the voice while Windows voice typing listens, the answer in large text, the
 // message box voice typing types into, PlayStation-style hints and short sounds. All work goes
 // to the worker through `orca.plugin.request`; no network.
-import type { WalkieState, SendOutcome } from '../src/protocol.ts'
+import type { BotView, WalkieState, SendOutcome } from '../src/protocol.ts'
 import { actionFor, type PanelAction } from './keys.ts'
 import { chime, hueFor, hueOfHex, initialOf, MicMeter, scalePicture } from './look.ts'
 import { langOfLocale, t, voiceLabel, type Lang, type MessageKey } from './i18n.ts'
@@ -50,6 +50,8 @@ const prevMedal = $('prev-medal')
 const nextMedal = $('next-medal')
 const talkLabel = $('talk-label')
 const voiceSelect = $<HTMLSelectElement>('voice')
+const chatRow = $('chat')
+const chatTitle = $('chat-title')
 const askBox = $('ask')
 const askBot = $('ask-bot')
 const askPending = $('ask-pending')
@@ -82,6 +84,7 @@ const loading = new Set<string>()
 
 /** Asks the worker for a bot's picture once; repaints when it arrives. */
 function loadPortrait(name: string): void {
+  // `name` is the bot's key here and in hueOf.
   if (portraits.has(name) || loading.has(name)) return
   loading.add(name)
   void (async () => {
@@ -179,13 +182,13 @@ function setHint(text: string): void {
 function render(next: WalkieState): void {
   app.removeAttribute('aria-busy')
   const bots = next.bots
-  const index = bots.findIndex((b) => b.name === next.selected)
+  const index = bots.findIndex((b) => b.key === next.selected)
   const bot = index >= 0 ? bots[index] : null
   const previous = state
   state = next
   if (next.lang && next.lang !== lang) lang = next.lang
   paintStatic()
-  const prevIndex = previous ? previous.bots.findIndex((b) => b.name === previous.selected) : -1
+  const prevIndex = previous ? previous.bots.findIndex((b) => b.key === previous.selected) : -1
   if (previous && bot && previous.selected !== next.selected && prevIndex >= 0) {
     const forward = index === (prevIndex + 1) % bots.length
     hero.classList.remove('swap-next', 'swap-prev')
@@ -195,13 +198,14 @@ function render(next: WalkieState): void {
   }
   // The neighbours are the ones the L1/R1 keys reach: paused bots are skipped, as in the core's step().
   const active = bots.filter((b) => !b.paused)
-  const at = active.findIndex((b) => b.name === next.selected)
+  const at = active.findIndex((b) => b.key === next.selected)
   const near = (d: number) => (!active.length ? null : at < 0 ? active[0] : active.length > 1 ? active[(((at + d) % active.length) + active.length) % active.length] : null)
   /** The medal shows the bot's Orca picture; its initial on a color until the picture is here (or if it has none). */
-  const paint = (el: HTMLElement, name: string | null, initial?: HTMLElement) => {
+  const paint = (el: HTMLElement, own: BotView | null, initial?: HTMLElement) => {
+    const name = own?.key ?? null
     const image = name ? portraits.get(name)?.image ?? null : null
     if (name) loadPortrait(name)
-    const letter = name ? initialOf(name) : ''
+    const letter = own ? initialOf(own.name) : ''
     if (initial) initial.textContent = image ? '' : name ? letter : '·'
     else el.textContent = image ? '' : letter
     el.style.setProperty('--h', String(name ? hueOf(name) : 220))
@@ -211,21 +215,26 @@ function render(next: WalkieState): void {
   }
   const prevBot = near(-1)
   const nextBot = near(1)
-  paint(prevMedal, prevBot?.name ?? null)
-  paint(nextMedal, nextBot?.name ?? null)
-  paint(medal, bot?.name ?? null, initialEl)
+  paint(prevMedal, prevBot)
+  paint(nextMedal, nextBot)
+  paint(medal, bot, initialEl)
   medal.style.visibility = 'visible'
   buttons.prev.dataset.asking = prevBot?.asking ? 'true' : 'false'
   buttons.next.dataset.asking = nextBot?.asking ? 'true' : 'false'
-  buttons.prev.dataset.waiting = prevBot && next.waitingFor.includes(prevBot.name) ? 'true' : 'false'
-  buttons.next.dataset.waiting = nextBot && next.waitingFor.includes(nextBot.name) ? 'true' : 'false'
-  document.documentElement.style.setProperty('--hue', String(bot ? hueOf(bot.name) : 220))
-  renderVoice(next, bot?.name ?? null)
+  buttons.prev.dataset.waiting = prevBot && next.waitingFor.includes(prevBot.key) ? 'true' : 'false'
+  buttons.next.dataset.waiting = nextBot && next.waitingFor.includes(nextBot.key) ? 'true' : 'false'
+  document.documentElement.style.setProperty('--hue', String(bot ? hueOf(bot.key) : 220))
+  renderVoice(next, bot?.key ?? null)
   renderAsk(next, bot?.name ?? null)
+  chatRow.hidden = !next.chat
+  if (next.chat) {
+    chatTitle.textContent = `${next.chat.title}${next.chat.total > 1 ? ` · ${next.chat.index + 1}/${next.chat.total}` : ''}`
+    chatTitle.title = next.chat.title
+  }
   nameEl.textContent = bot ? bot.name : t(lang, bots.length ? 'panel.pickBot' : 'panel.noBots')
   specialtyEl.textContent = bot ? bot.specialty : ''
   specialtyEl.title = bot ? bot.specialty : ''
-  countEl.textContent = bot ? `${index + 1} / ${bots.length}${bot.paused ? ` · ${t(lang, 'panel.paused')}` : ''}` : ''
+  countEl.textContent = bot ? `${index + 1} / ${bots.length}${bot.server ? ` · ${bot.server}` : ''}${bot.paused ? ` · ${t(lang, 'panel.paused')}` : ''}` : ''
   const canCycle = bots.filter((b) => !b.paused).length > 1
   buttons.prev.disabled = !canCycle
   buttons.next.disabled = !canCycle
@@ -290,7 +299,7 @@ function renderVoice(s: WalkieState, bot: string | null): void {
       })
     )
   }
-  const own = s.bots.find((b) => b.name === bot)?.voice ?? ''
+  const own = s.bots.find((b) => b.key === bot)?.voice ?? ''
   if (document.activeElement !== voiceSelect && voiceSelect.value !== own) voiceSelect.value = own
   voiceSelect.disabled = !bot
 }
@@ -638,6 +647,8 @@ box.addEventListener('input', () => {
 })
 buttons.prev.addEventListener('click', () => void run('previousBot'))
 buttons.next.addEventListener('click', () => void run('nextBot'))
+$('prev-chat').addEventListener('click', () => void call('chat.step', { delta: -1 }))
+$('next-chat').addEventListener('click', () => void call('chat.step', { delta: 1 }))
 buttons.talk.addEventListener('click', () => void run('talk'))
 buttons.send.addEventListener('click', () => void run('send'))
 buttons.listen.addEventListener('click', () => void run('listen'))
