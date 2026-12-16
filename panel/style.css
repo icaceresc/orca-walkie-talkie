@@ -1972,3 +1972,16 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
 .guide[hidden], .answer[hidden] { display: none; }
 .guide li { display: grid; grid-template-columns: 50px 1fr; gap: 6px; align-items: baseline; }
 .guide .hint-glyph { text-align: center; font-weight: 650; white-space: nowrap; }
+
+/* Who the words in the box are for, when it is not what is on screen. */
+.draft-for {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: #ffd79a;
+}
+.draft-for[hidden], .draft-for [hidden] { display: none; }

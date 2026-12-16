@@ -30,7 +30,11 @@ export type Bot = {
   specialty: string
   /** The paired Orca server the bot lives on (its shown name, and what the CLI calls it); absent: this computer. */
   server?: { name: string; on: string }
+  /** Its server does not answer now: kept as last known. */
+  away?: boolean
 }
+/** What `bot list` gives: the bots, and the servers whose bots it left out because they do not answer now. */
+export type BotList = Bot[] & { unreachable?: string[] }
 /** Names a bot among all, two with the same name included: the name here, `name@server` for one on a server. */
 export const botKey = (b: Pick<Bot, 'name' | 'server'>): string => (b.server ? `${b.name}@${b.server.on}` : b.name)
 export type Mail = {
@@ -188,15 +192,17 @@ function lastJson(text: string): unknown {
   return undefined
 }
 
-export function parseBots(result: Record<string, Json>): Bot[] {
+export function parseBots(result: Record<string, Json>): BotList {
   const list = Array.isArray(result.bots) ? result.bots : []
-  return list.filter(isObject).flatMap((b) => {
+  const unreachable = (Array.isArray(result.unreachable) ? result.unreachable : []).filter(isObject).flatMap((s) => [str(s.name), str(s.on)].filter((n) => n !== null))
+  const bots: BotList = list.filter(isObject).flatMap((b) => {
     const name = str(b.name)
     if (!name) return []
     const on = isObject(b.server) ? (str(b.server.on) ?? str(b.server.name)) : null
     const server = on && isObject(b.server) ? { name: str(b.server.name) ?? on, on } : null
     return [{ name, id: str(b.id) ?? name, paused: b.paused === true, specialty: str(b.specialty) ?? '', ...(server ? { server } : {}) }]
   })
+  return unreachable.length ? Object.assign(bots, { unreachable }) : bots
 }
 
 export function parseTerminalHandle(result: Record<string, Json>): string {
@@ -288,8 +294,14 @@ export function parseAsks(result: Record<string, Json>, bot: string): Ask[] {
 
 // ---------------------------------------------------------------------------------------------
 
-/** `bot`: a name, or an id with `on` (the paired server it lives on). */
-export type SendRequest = { from: string; bot: string; on?: string; subject: string; body: string; chat?: string }
+/**
+ * `bot`: a name, or an id with `on` (the paired server it lives on). `request`: a UUID for this
+ * message; sending it again with the same one and the same content gives the first send's answer
+ * instead of a second message (checked on Orca 1.4.311; other content is refused).
+ */
+export type SendRequest = { from: string; bot: string; on?: string; subject: string; body: string; chat?: string; request?: string }
+/** Errors that do not say whether the message went out: Orca may have taken it. */
+export const UNSURE_CODES: ReadonlySet<string> = new Set(['timeout', 'bad_output', 'runtime_timeout', 'runtime_unavailable', 'remote_runtime_unavailable', 'invalid_runtime_response', 'delivery_in_progress'])
 
 const at = (server?: string): string[] => (server ? ['--environment', server] : [])
 
@@ -318,7 +330,7 @@ export class OrcaCli {
     return parseEnvelope(run, what)
   }
 
-  async listBots(): Promise<Bot[]> {
+  async listBots(): Promise<BotList> {
     return parseBots(await this.call(['bot', 'list'], 'bot list'))
   }
 
@@ -340,6 +352,11 @@ export class OrcaCli {
   /** Interrupts the turn of an agent that runs in a terminal. Orca has no command for a chat (`--interrupt` elsewhere only takes a worker's dispatch). */
   async interruptTerminal(handle: string, server?: string): Promise<void> {
     await this.call(['terminal', 'send', '--terminal', handle, '--interrupt', ...at(server)], 'terminal send --interrupt')
+  }
+
+  /** Puts `text` in the turn a chat agent is running (Orca has no stop for it: this only asks). */
+  async steer(chatId: string, text: string, server?: string): Promise<void> {
+    await this.call(['agent', 'send', `orca_session_id:${chatId}`, text, '--now', ...at(server)], 'agent send')
   }
 
   /** Opens a mailbox terminal and answers its handle. */
@@ -368,6 +385,7 @@ export class OrcaCli {
     if (request.chat) args.push('--chat', request.chat)
     // This computer's Orca carries it, and the answer comes back to this mailbox.
     if (request.on) args.push('--on', request.on)
+    if (request.request) args.push('--retry-request', request.request)
     return parseMessageId(await this.call(args, 'send', { input: request.body }))
   }
 

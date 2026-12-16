@@ -100,17 +100,72 @@ test('8: holding Circle rejects nothing when the question is not in view, change
 const chats = ok({ chats: [{ id: 'home-1', title: 'Home', home: true }, { id: 'chat-2', title: 'Trip' }] })
 const agent = (kind: string, state: string, more = {}) => ok({ orcaSessionId: 'home-1', kind, places: [{ kind, state, ...more }] })
 
-test('9: Orca has no way to stop a bot chat: the panel says so and nothing pretends otherwise', async () => {
-  await withWalkie({ cli: (args) => (args[1] === 'chats' ? chats : args[1] === 'show' ? agent('chat', 'working') : undefined) }, async (w) => {
+test('9: the agent of a chat is asked to stop, and it only says stopped once Orca shows it', async () => {
+  let state = 'working'
+  const cli = (args: string[]) => (args[1] === 'chats' ? chats : args[0] === 'agent' && args[1] === 'show' ? agent('chat', state) : undefined)
+  await withWalkie({ cli, holdTimersFrom: 60_000, sleep: () => sleep(20) }, async (w) => {
+    await w.show()
+    const asks = () => w.calls.filter((c) => c[0] === 'agent' && c[1] === 'send')
+    w.down('options')
+    await sleep(HOLD)
+    await settle()
+    w.up('options')
+    assert.deepEqual(asks(), [['agent', 'send', 'orca_session_id:home-1', 'Please stop what you are doing now and wait for my next message.', '--now', '--json']])
+    assert.match((await w.state()).notice ?? '', /I asked Orion to stop/)
+    assert.ok(w.feedback.includes('asked') && !w.feedback.includes('stopped'), w.feedback.join())
+    assert.equal(w.sent().length, 0, 'nothing is mailed to the bot')
+    // Held again while it is still at it: it was already asked.
+    w.down('options')
+    await sleep(HOLD)
+    w.up('options')
+    assert.equal(asks().length, 1)
+    assert.ok(!w.feedback.includes('stopped'))
+    state = 'done'
+    await sleep(60)
+    assert.match((await w.state()).notice ?? '', /^Orion stopped\.$/)
+    assert.ok(w.feedback.includes('stopped'))
+  })
+})
+
+test('9: a chat agent that goes on working after being asked is never reported as stopped', async () => {
+  const cli = (args: string[]) => (args[1] === 'chats' ? chats : args[0] === 'agent' && args[1] === 'show' ? agent('chat', 'working') : undefined)
+  await withWalkie({ cli, sleep: async () => {} }, async (w) => {
+    await w.show()
+    w.down('options')
+    await sleep(HOLD + 60)
+    w.up('options')
+    assert.match((await w.state()).notice ?? '', /Orca shows it is still working/)
+    assert.ok(!w.feedback.includes('stopped'))
+  })
+})
+
+test('9: it asks in the language of the chat, on the server of the bot, in the chat that is picked', async () => {
+  const nova = { name: 'Nova', id: 'b-nova', specialty: 'Ayuda con las plantas del jardín', server: { name: 'Studio', on: 'studio' } }
+  const cli = (args: string[]) => (args[1] === 'chats' ? ok({ chats: [{ id: 'n-home', title: 'Home', home: true }, { id: 'n-2', title: 'Las rosas del jardín' }] }) : args[0] === 'agent' && args[1] === 'show' ? agent('chat', 'working') : undefined)
+  await withWalkie({ bots: [nova], cli }, async (w) => {
+    await w.show()
+    w.tap('r2')
+    await settle()
+    w.down('options')
+    await sleep(HOLD)
+    await settle()
+    w.up('options')
+    const asked = w.calls.find((c) => c[0] === 'agent' && c[1] === 'send')
+    assert.equal(asked?.[2], 'orca_session_id:n-2')
+    assert.match(asked?.[3] ?? '', /frená lo que estás haciendo/)
+    assert.deepEqual(asked?.slice(4, 7), ['--now', '--environment', 'studio'])
+  })
+})
+
+test('9: an agent at rest is sent nothing', async () => {
+  await withWalkie({ cli: (args) => (args[1] === 'chats' ? chats : args[0] === 'agent' && args[1] === 'show' ? agent('chat', 'done') : undefined) }, async (w) => {
     await w.show()
     w.down('options')
     await sleep(HOLD)
     await settle()
     w.up('options')
-    assert.match((await w.state()).notice ?? '', /Orca does not let a plugin stop Orion.*still working/i)
-    assert.ok(w.feedback.includes('blocked') && !w.feedback.includes('stopped'), w.feedback.join())
-    assert.equal(w.sent().length, 0, 'no message is sent in its place')
-    assert.ok(!w.calls.some((c) => c.includes('--interrupt')))
+    assert.ok(!w.calls.some((c) => c[0] === 'agent' && c[1] === 'send'))
+    assert.match((await w.state()).notice ?? '', /is not working/)
   })
 })
 

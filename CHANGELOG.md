@@ -6,10 +6,14 @@ The whole conversation from the controller, with no keyboard. The DualSense help
 
 - **Presses are safe.** A press only answers the question on screen: with the panel closed, or when the question changed or has just appeared, it answers nothing. The same press arriving as a button and as a key acts once, also when it is held.
 - **Circle held** (0.6 s) says no to the question on screen, with its own vibration and colour. A short press never does.
-- **Options held** (0.6 s) stops an agent that runs in a terminal, and says it stopped only once Orca shows it. Orca gives plugins no way to stop a bot chat: the panel says so.
+- **Options held** (0.6 s) stops an agent that runs in a terminal. Orca gives plugins no way to stop a bot chat, so its agent is asked to stop and wait, in the language of the chat. The panel says "I asked it to stop", and that it stopped only once Orca shows it.
 - After an answer the next question shows at once, with its place ("1 of 3 pending").
 - **L2 and R2** change the chat of the bot. Its title is shown and said, and the message goes there. The panel always opens on the main chat.
 - Two bots with the same name are told apart: each keeps its voice, its answer and its questions. The questions of a bot on a paired server are read and answered on that server.
+- **Words keep who they are for.** The bot, the chat and the question are fixed when you start to talk and stay with the words until they are sent or deleted. Changing bot or chat meanwhile, a server that drops out, or a question that closes never sends them somewhere else: they stay in the box, and the panel says who they are for.
+- What is being sent is apart from the box: the next message does not mix with it, and a failed one comes back.
+- A bot that says "on it" and sends the result later is heard both times, for one hour after its last answer and up to ten answers to one message. The small reply tab stays open that long.
+- Trying again after a send that Orca did not confirm never delivers the message twice.
 - **Recording starts at once**, also the first time: what is said while the voice model loads is kept, and the panel and the controller say it is loading.
 - Triangle and Circle silence the reading first; an unsent message stays.
 - A long answer is read in its main part; Triangle goes on with the rest.

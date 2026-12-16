@@ -6,7 +6,7 @@ import type { OrcaWorkerApi, PanelsApi } from 'orca/worker'
 import './protocol.ts'
 import { OrcaCli, createRunner } from './bots.ts'
 import { readAvatar, readLocalBots, type AvatarInfo } from './avatars.ts'
-import { WalkieCore, type CoreDeps, type WalkieState } from './core.ts'
+import { WalkieCore, type CoreDeps, type StopOutcome, type WalkieState } from './core.ts'
 import { GlobalHotkey, Layer, type HotkeyAction, type HotkeyPress, type ScreenBounds } from './hotkey.ts'
 import { DualSensePad, FeedbackTracker, gainOf, type PadButton, type PadOutputs, type PadPort } from './pad.ts'
 import { importOnce, IMPORT_FILE } from './importer.ts'
@@ -31,8 +31,10 @@ const STATUS_ITEM = 'walkie'
 export const DEDUPE_MS = 300
 /** A second open/close press this soon after the first is its echo (the touchpad read directly and DSX's F13). */
 export const OPEN_ECHO_MS = 400
-/** The panel reports being shown every ~2 s; silence for this long means it is closed. */
-export const PANEL_SEEN_MS = 6_000
+/** The panel reports being shown every second; silence for this long means it may not be seen: no press answers a question. */
+export const PANEL_SEEN_MS = 2_500
+/** Silence for this long means it was closed: it opens again on the main chat. */
+export const PANEL_GONE_MS = 10_000
 /** A question that appeared on screen less than this ago is not answered by a press: the thumb was already moving. */
 export const ASK_SETTLE_MS = 600
 /** How long Circle (say no) and Options (stop the agent) are held. */
@@ -163,16 +165,17 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       return c.state()
     })
     panels.handle('draft.set', ({ text, revision }) => {
-      c.setDraft(String(text ?? ''), Number(revision))
+      c.setDraft(String(text ?? ''), Number(revision), askInView())
       return { ok: true as const }
     })
+    panels.handle('draft.here', () => c.aimDraftHere(askInView()))
     panels.handle('send', ({ text, revision, eventId }) => {
       // The same guard as the Cross key: while the words are being recorded or finished, the box
       // does not hold them yet, so a send now would go ahead of what was said.
       if (listening || finishing || starting || startingWin) return { outcome: 'busy' as const, state: c.state() }
       // One Cross press can reach this and the shortcut: the later one must not accept a question.
       fresh('cross')
-      return c.send(String(text ?? ''), Number.isFinite(Number(revision)) ? Number(revision) : undefined, eventId)
+      return c.send(String(text ?? ''), Number.isFinite(Number(revision)) ? Number(revision) : undefined, justAppeared() ? null : eventId)
     })
     /** Talk waits for the panel to say its box took focus before it turns voice typing on. */
     let focusWaiter: ((focused: boolean) => void) | null = null
@@ -267,7 +270,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     const askInView = () => (inView() && !justAppeared() ? (c.state().ask?.eventId ?? null) : null)
     panels.handle('ui.visible', ({ visible }) => {
       if ((visible === true) !== panelVisible) orca.log(`panel ${visible === true ? 'shown' : 'hidden'}`)
-      const opens = visible === true && !inView() && !listening && !finishing && !starting && !startingWin
+      const opens = visible === true && !overlay?.isOpen && (!panelVisible || now() - panelSeenAt >= PANEL_GONE_MS) && !capturing()
       panelVisible = visible === true
       panelSeenAt = now()
       // It starts on the main chat every time it opens (never in the middle of a message).
@@ -328,27 +331,30 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       timer.unref?.()
       return { cancel: () => clearTimeout(timer) }
     })
+    /** Words are being recorded or finished, or are about to be. */
+    const capturing = () => listening || finishing > 0 || starting || startingWin
     let recordingLimit: { cancel(): void } | null = null
     /** The microphone of the last recording, for what is said about it. */
     let mic = ''
-    /** The question on screen when the recording started: the only one its words may answer. */
-    let talkAsk: { bot: string | null; eventId: string } | null = null
+    /** What came of the last recording; `error`: why it could not be turned into text. */
+    let heard: { outcome: 'text' | 'empty' | 'failed'; error: string } = { outcome: 'text', error: '' }
     const setListening = (on: boolean) => {
       listening = on
       recordingLimit?.cancel()
-      recordingLimit = on ? startTimer(() => void keepRecording(t(c.ui, 'notice.recMax')), REC_MAX_MS) : null
+      recordingLimit = on ? startTimer(() => void keepRecording('recMax'), REC_MAX_MS) : null
       panels.post('listening', mode === 'local' ? { on, local: true } : { on })
       padSync()
     }
-    /** Something other than a press ended the recording: the microphone closes, the words stay in the box, and `why` says so. */
-    const keepRecording = async (why: string): Promise<void> => {
+    /** Something other than a press ended the recording: the microphone closes, and it is said why and whether the words are in the box. */
+    const keepRecording = async (why: 'recMax' | 'padGone' | 'micLost' | 'engineLost', vars: Record<string, string> = {}): Promise<void> => {
       if (!listening) return
       orca.log(`talk: recording ended: ${why}`)
       await stopListening(why)
-      c.showNotice(why)
+      const { outcome, error } = heard
+      c.showNotice(`${t(c.ui, `why.${why}`, vars)} ${t(c.ui, why === 'engineLost' && outcome !== 'text' ? 'kept.lost' : `kept.${outcome}`, { error })}`)
       endIfIdle()
     }
-    stt?.onLost?.(({ reason, mic: lost }) => void keepRecording(t(c.ui, reason === 'mic-lost' ? 'notice.micLost' : 'notice.engineLost', { mic: lost || mic })))
+    stt?.onLost?.(({ reason, mic: lost }) => void keepRecording(reason === 'mic-lost' ? 'micLost' : 'engineLost', { mic: lost || mic }))
     /**
      * Ends capture. Local: transcribes the recording into the draft. Windows: presses Win+H off.
      * `why`: it did not end by a press; that is what gets said, not "I heard nothing".
@@ -368,20 +374,23 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         postPhase(engineLoading ? 'loading' : 'transcribing')
         padSay('transcribing')
         let outcome: 'text' | 'empty' | 'failed' = 'failed'
+        let failed = ''
         try {
-          const heard = await stt.stop()
-          orca.log(`talk: heard ${heard.text.length} characters (${heard.language || '?'}, ${heard.ms} ms)`)
-          if (heard.text) {
-            c.appendDraft(heard.text)
+          const said = await stt.stop()
+          orca.log(`talk: heard ${said.text.length} characters (${said.language || '?'}, ${said.ms} ms)`)
+          if (said.text.trim()) {
+            c.appendDraft(said.text)
             outcome = 'text'
           } else {
             outcome = 'empty'
             if (!why) c.showNotice(t(c.ui, 'notice.heardNothing', { mic }))
           }
         } catch (error) {
-          orca.log(`talk: transcription failed: ${(error as Error).message}`)
-          c.showNotice(t(c.ui, 'notice.transcribeFailed', { error: (error as Error).message }))
+          failed = (error as Error).message
+          orca.log(`talk: transcription failed: ${failed}`)
+          if (!why) c.showNotice(t(c.ui, 'notice.transcribeFailed', { error: failed }))
         } finally {
+          heard = { outcome, error: failed }
           postPhase('idle')
           // Cyan ends here: a send turns it purple at once (idle waits before it lets go of the colour).
           // Nothing heard: "no" (amber) unless a reply is awaited, whose purple comes back instead.
@@ -390,6 +399,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         }
         return true
       }
+      heard = { outcome: 'text', error: '' }
       const off = dictate ? await dictate() : false
       if (!off) orca.log('voice typing: could not turn it off (Orca not in front)')
       return true
@@ -454,7 +464,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       try {
         const ended = await stopListening()
         if (ended && mode === 'windows') await pause(SETTLE_MS)
-        return await sendNow(talkAsk && talkAsk.bot === c.state().selected ? talkAsk.eventId : null, ended && mode === 'local' && !c.state().draft.trim())
+        return await sendNow(null, ended && mode === 'local' && !c.state().draft.trim())
       } finally {
         finishing--
         // Sent, empty or refused as busy: this recording is over, so the bots may talk again.
@@ -465,18 +475,18 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     let starting = false
     /** Cancel arrived (or the controller left) while the microphone was still opening: the recording must not start. */
     let abortStart: false | 'cancelled' | 'padGone' = false
-    const talkLocal = async (engine: SttPort): Promise<string> => {
+    const talkLocal = async (engine: SttPort, aim: string | null): Promise<string> => {
       if (starting) return say('cmd.loadingModel')
       mode = 'local'
       starting = true
       // The bot that was talking falls silent now, not when the model is ready.
-      c.beginDictation()
+      c.beginDictation(aim)
       void showPanel(false)
       try {
         const settings = c.currentSettings
         const started = await engine.start({ language: settings.dictationLanguage, hotwords: c.botNames.join(', ') })
         if (abortStart) {
-          if (abortStart === 'padGone') c.showNotice(t(c.ui, 'notice.padGone'))
+          if (abortStart === 'padGone') c.showNotice(`${t(c.ui, 'why.padGone')} ${t(c.ui, 'kept.empty')}`)
           abortStart = false
           engine.cancel()
           return say('cmd.cancelledEarly')
@@ -490,7 +500,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         setListening(false)
         orca.log(`talk: could not start the local transcriber: ${(error as Error).message}`)
         const { code, mic: failed, message } = error as SttError
-        if (abortStart === 'padGone') c.showNotice(t(c.ui, 'notice.padGone'))
+        if (abortStart === 'padGone') c.showNotice(`${t(c.ui, 'why.padGone')} ${t(c.ui, 'kept.empty')}`)
         else if (code === 'no-mic') c.showNotice(t(c.ui, 'notice.noMic'))
         else if (code === 'mic-failed') c.showNotice(t(c.ui, 'notice.micBlocked', { mic: failed }))
         else c.showNotice(t(c.ui, 'notice.micFailed', { error: message }))
@@ -510,11 +520,17 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       // The last recording is still being turned into words: a new one now would mix with it.
       if (finishing) return say('cmd.finishing')
       if (!inView()) c.mainChats()
-      const asked = inView() ? c.state().ask?.eventId : undefined
-      talkAsk = asked ? { bot: c.state().selected, eventId: asked } : null
-      if (usesLocalStt()) return talkLocal(stt!)
+      // The words are for what is on screen now: the bot, its chat and the question, if one is in view.
+      const aim = askInView()
+      if (c.draftIsForAnother(aim)) {
+        c.showNotice(t(c.ui, 'notice.draftOther', { bot: c.state().draftFor?.bot ?? '' }))
+        padSay('blocked')
+        void showPanel(false)
+        return say('cmd.draftOther')
+      }
+      if (usesLocalStt()) return talkLocal(stt!, aim)
       mode = 'windows'
-      c.beginDictation()
+      c.beginDictation(aim)
       startingWin = true
       try {
         if (!dictate) {
@@ -583,6 +599,8 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       endIfIdle()
       if (!what) {
         padSay('blocked')
+        // What is going out already left the box: there is nothing to delete.
+        if (c.isSending) return t(c.ui, 'cmd.stillSending')
         return say('cmd.nothingToCancel')
       }
       orca.log(`cancel: ${what}`)
@@ -710,13 +728,16 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     /** Options held: stops the selected bot's agent if Orca allows it, and says what happened. */
     const stopAgent = async () => {
       if (!inView()) return padSay('blocked')
-      const { outcome, bot, error } = await c.stopAgent()
-      orca.log(`options held: ${outcome}${error ? ` (${error})` : ''}`)
-      const NOTICE = { stopped: 'notice.stopped', unconfirmed: 'notice.stopUnconfirmed', unsupported: 'notice.cannotStop', idle: 'notice.stopIdle', failed: 'notice.stopFailed', 'no-bot': 'err.pickFirst' } as const
+      sayStop(await c.stopAgent(sayStop))
+    }
+    const sayStop = ({ outcome, bot, error }: StopOutcome) => {
+      orca.log(`stop: ${outcome}${error ? ` (${error})` : ''}`)
+      const NOTICE = { asked: 'notice.asked', stopped: 'notice.stopped', unconfirmed: 'notice.stopUnconfirmed', unsupported: 'notice.cannotStop', idle: 'notice.stopIdle', failed: 'notice.stopFailed', 'no-bot': 'err.pickFirst' } as const
       c.showNotice(t(c.ui, NOTICE[outcome], { bot, error: error ?? '' }))
       // Felt even while an answer is awaited (the usual moment to stop); then that colour comes back.
-      pad?.feedback(outcome === 'stopped' ? 'stopped' : 'blocked', padOutputs)
-      if (padBusy()) startTimer(padSettle, 1_000)
+      if (listening) return
+      pad?.feedback(outcome === 'stopped' || outcome === 'asked' ? outcome : 'blocked', padOutputs)
+      if (padBusy()) startTimer(() => listening || padSettle(), 1_000)
     }
     currentPad?.dispose()
     const pad = deps.pad?.() ?? null
@@ -775,7 +796,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       held.clear()
       for (const button of [...holds.keys()]) endHold(button, false)
       if (connected) return
-      if (listening) void keepRecording(t(c.ui, 'notice.padGone'))
+      if (listening) void keepRecording('padGone')
       else if (starting) abortStart = 'padGone'
     })
     pad?.onPress((press) => {
@@ -819,7 +840,10 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         front: (hwnd) => port?.front(hwnd) ?? Promise.resolve(false),
         show: showPanel,
         // `plugin open` opens the right sidebar when it is closed; hiding it closes the panel.
-        hide: async () => void (await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })),
+        hide: async () => {
+          await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })
+          panelVisible = false // known now, whatever the page gets to say while it goes
+        },
         log: (message) => orca.log(message)
       })
       overlay = deps.overlay?.({
@@ -853,6 +877,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
           }
           if (overlay && !press.orcaFront && c.currentSettings.overlay !== 'off') {
             const over = overlay
+            if (!inView() && !capturing()) c.mainChats()
             void over
               .open(press.foreground)
               .then(async (result) => {

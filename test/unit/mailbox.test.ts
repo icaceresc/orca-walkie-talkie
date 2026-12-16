@@ -1,7 +1,7 @@
 // The reply mailbox with a scripted fake CLI (test/unit/fakes.ts): no Orca, no real terminal.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ANSWER_TIMEOUT_MS, HOLD_MAX, HOLD_MS, JOURNAL_KEY, MAILBOX_GRACE_MS, MAX_TEXT, Mailbox, type Journal, type StoredAnswer } from '../../src/mailbox.ts'
+import { ANSWER_TIMEOUT_MS, FOLLOW_MAX, FOLLOW_MS, HOLD_MAX, HOLD_MS, JOURNAL_KEY, MAILBOX_GRACE_MS, MAX_TEXT, Mailbox, type Journal, type StoredAnswer } from '../../src/mailbox.ts'
 import { answerMail, FakeCliError, fakeCli, fakeStore, fakeTimers, gate, instantSleep, noteMail, tick } from './fakes.ts'
 
 function setup(options: { journal?: Partial<Journal>; now?: () => number } = {}) {
@@ -77,6 +77,8 @@ test('#2 a late close never clears the replacement mailbox, also across a restar
   await mailbox.load()
   const id = await ask(mailbox, 'Orion')
   f.deliver('term_1', answerMail(id, 'Orion', 'ok'))
+  await tick()
+  t.fire(FOLLOW_MS) // no second answer came
   await tick()
   f.cli.closeGate = gate() // term_1's close will hang
   assert.equal(t.fire(MAILBOX_GRACE_MS), 1)
@@ -216,6 +218,8 @@ test('#6 a close that keeps failing stays recorded and is retried on the next st
   f.deliver('term_1', answerMail(id, 'Orion', 'ok'))
   await tick()
   f.cli.closeResults.push(new FakeCliError('timeout'), new FakeCliError('timeout'), new FakeCliError('timeout'))
+  t.fire(FOLLOW_MS) // no second answer came
+  await tick()
   t.fire(MAILBOX_GRACE_MS)
   await tick()
   assert.equal(f.count('close term_1'), 3, 'bounded retries')
@@ -234,6 +238,8 @@ test('#6 one mailbox is closed once: dispose after the grace close does not clos
   await mailbox.load()
   const id = await ask(mailbox, 'Orion')
   f.deliver('term_1', answerMail(id, 'Orion', 'ok'))
+  await tick()
+  t.fire(FOLLOW_MS) // no second answer came
   await tick()
   t.fire(MAILBOX_GRACE_MS)
   await mailbox.dispose()
@@ -511,4 +517,83 @@ test('1.2.3: a question that cannot be asked again (older journal, or already as
   assert.deepEqual(expired.map((e) => e.bot), ['Orion'])
   assert.equal(f.sent.length, 0)
   await mailbox.dispose()
+})
+
+test('a second answer to the same question arrives too; the mailbox stops reading FOLLOW_MS after the last one', async () => {
+  const { f, t, mailbox, answers, journal } = setup()
+  await mailbox.load()
+  const id = await ask(mailbox, 'Orion')
+  f.deliver('term_1', answerMail(id, 'Orion', 'on it', { id: 'a1' }))
+  await tick()
+  assert.deepEqual(mailbox.pendingBots(), [], 'answered: nobody is shown as waiting')
+  assert.equal(t.fire(MAILBOX_GRACE_MS), 0, 'the mailbox stays')
+  f.deliver('term_1', answerMail(id, 'Orion', 'done', { id: 'a2' }))
+  await tick()
+  assert.deepEqual(answers.map((a) => a.answer.text), ['on it', 'done'])
+  t.fire(FOLLOW_MS)
+  await tick()
+  assert.deepEqual(journal().follow, {})
+  assert.equal(t.fire(MAILBOX_GRACE_MS), 1)
+  await tick()
+  assert.equal(f.count('close term_1'), 1)
+  await mailbox.dispose()
+})
+
+test('a bot that never stops answering one question is read FOLLOW_MAX times', async () => {
+  const { f, mailbox, answers } = setup()
+  await mailbox.load()
+  const id = await ask(mailbox, 'Orion')
+  for (let i = 1; i <= FOLLOW_MAX + 2; i++) {
+    f.deliver('term_1', answerMail(id, 'Orion', `part ${i}`, { id: `p${i}` }))
+    await tick()
+  }
+  assert.equal(answers.length, FOLLOW_MAX)
+  await mailbox.dispose()
+})
+
+test('a restart after the first answer still reads the second', async () => {
+  const first = setup()
+  await first.mailbox.load()
+  const id = await ask(first.mailbox, 'Orion')
+  first.f.deliver('term_1', answerMail(id, 'Orion', 'on it'))
+  await tick()
+  await first.mailbox.dispose()
+  assert.equal(first.f.count('close'), 0)
+  const again = setup({ journal: first.s.data[JOURNAL_KEY] as Journal })
+  await again.mailbox.load()
+  again.f.deliver('term_1', answerMail(id, 'Orion', 'done', { id: 'a2' }))
+  await tick()
+  assert.deepEqual(again.answers.map((a) => a.answer.text), ['done'])
+  await again.mailbox.dispose()
+})
+
+test('S3: a send that may have gone out is repeated under the same id, from the same mailbox; a refused one is a new message', async () => {
+  const { f, t, mailbox } = setup()
+  await mailbox.load()
+  f.cli.sendErrors.push(new FakeCliError('timeout'), new FakeCliError('timeout'))
+  await assert.rejects(ask(mailbox, 'Orion'))
+  assert.equal(t.fire(MAILBOX_GRACE_MS), 0, 'its answer can only come here')
+  await assert.rejects(ask(mailbox, 'Orion'))
+  await ask(mailbox, 'Orion')
+  assert.equal(new Set(f.requests).size, 1)
+  await ask(mailbox, 'Orion')
+  assert.equal(new Set(f.requests).size, 2, 'the same words said again on purpose are another message')
+  f.cli.sendErrors.push(new FakeCliError('bot_paused'))
+  await assert.rejects(ask(mailbox, 'Atlas'))
+  await ask(mailbox, 'Atlas')
+  assert.equal(new Set(f.requests).size, 4)
+  await mailbox.dispose()
+})
+
+test('a retry reuses the id of the send that may have left; the same words after the first was deleted are a new message', async () => {
+  const { f, mailbox } = setup()
+  await mailbox.load()
+  f.cli.sendErrors.push(new FakeCliError('timeout'), new FakeCliError('timeout'))
+  await assert.rejects(ask(mailbox, 'Orion'))
+  await assert.rejects(ask(mailbox, 'Orion'))
+  assert.equal(f.requests[1], f.requests[0])
+  await mailbox.forget('something else')
+  await mailbox.forget((JSON.parse(mailbox.snapshot().unsure![0].message) as string[])[4])
+  await ask(mailbox, 'Orion')
+  assert.notEqual(f.requests[2], f.requests[0])
 })

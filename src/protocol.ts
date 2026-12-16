@@ -2,7 +2,7 @@
 // The state itself is the core's (src/core.ts).
 import type { WalkieState, FocusRequest, SendOutcome } from './core.ts'
 
-export type { AnswerView, AskView, BotView, WalkieState, FocusRequest, SendOutcome, Status } from './core.ts'
+export type { AnswerView, AskView, BotView, DraftFor, WalkieState, FocusRequest, SendOutcome, Status } from './core.ts'
 import type { AvatarInfo } from './avatars.ts'
 
 /** The one-shot actions the panel's own keys run. */
@@ -16,7 +16,9 @@ declare module 'orca' {
     'bots.refresh': { output: WalkieState }
     /** The panel's box after every edit, with the panel's edit counter. */
     'draft.set': { input: { text: string; revision: number }; output: { ok: true } }
-    /** Sends the panel's box text at its revision to the selected bot. */
+    /** The draft is for the bot, chat and question on screen now (the person said so). */
+    'draft.here': { output: WalkieState }
+    /** Sends the panel's box text at its revision to whom it is for. */
     /** `eventId`: the question on the panel's screen (null: none), the only one these words may answer. */
     send: { input: { text: string; revision: number; eventId?: string | null }; output: { outcome: SendOutcome; state: WalkieState } }
     /** The panel handled a focus request (`focused` says whether its box got focus). */

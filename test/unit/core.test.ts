@@ -1,7 +1,7 @@
 // The Orca-free core with fakes (test/unit/fakes.ts): CLI, voice, storage, settings.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { WalkieCore, ANSWER_TIMEOUT_MS, DEFAULT_SETTINGS, MAILBOX_GRACE_MS, readSettings, type WalkieState } from '../../src/core.ts'
+import { WalkieCore, ANSWER_TIMEOUT_MS, FOLLOW_MS, DEFAULT_SETTINGS, MAILBOX_GRACE_MS, readSettings, type WalkieState } from '../../src/core.ts'
 import { answerMail, FakeCliError, fakeCli, fakeStore, fakeTimers, gate, instantSleep, tick } from './fakes.ts'
 
 /** A voice whose `speak` lasts until `finish()` or `stop()`. */
@@ -128,6 +128,8 @@ test('send -> waiting -> answer read aloud -> mailbox closed after the grace per
   assert.equal(t.core.state().answer?.text, 'Elijo el **rojo bermellón**: se lee a 32 px.')
   assert.deepEqual(t.spoken.at(-1), { text: 'Elijo el rojo bermellón: se lee a 32 px.', lang: 'es', volume: 15 })
   assert.equal(t.core.state().detail, 'Done.')
+  t.t.fire(FOLLOW_MS) // no second answer came
+  await tick()
   t.t.fire(MAILBOX_GRACE_MS)
   await tick()
   assert.ok(t.f.log.includes('close term_1'))

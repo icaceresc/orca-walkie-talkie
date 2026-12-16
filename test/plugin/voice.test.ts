@@ -222,7 +222,7 @@ test('17: a send that fails keeps the words, and Cross sends them again', async 
   })
 })
 
-test('17: words that answer a question and could not be sent stay as the answer picked, and Cross sends them again', async () => {
+test('17: words that answer a question and could not be sent stay in the box, for that question, and Cross sends them again', async () => {
   let down = true
   const cli = (args: string[]) => (args[1] === 'send' && down ? refused('timeout', 'too slow') : undefined)
   await withWalkie({ cli, items: [question('q1')], transcript: 'mañana mejor' }, async (w) => {
@@ -234,7 +234,7 @@ test('17: words that answer a question and could not be sent stay as the answer 
     await settle()
     const s = await w.state()
     assert.equal(s.status, 'error')
-    assert.deepEqual(s.ask?.decisions[0].picked, ['mañana mejor'])
+    assert.deepEqual([s.draft, s.draftFor?.answers, s.draftFor?.elsewhere], ['mañana mejor', true, false])
     down = false
     w.tap('cross')
     await settle()

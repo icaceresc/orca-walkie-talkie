@@ -59,14 +59,21 @@ el idioma en que estén escritas.
 | Cruceta ← → | nada | cambiar de pregunta (solo con el panel abierto) |
 | ○ Círculo | tirar el audio | dejar de leer / borrar lo de la caja |
 | ○ Círculo, mantenido 0,6 s | tirar el audio | decir que no a la pregunta que se ve |
-| Options, mantenido 0,6 s | frenar al agente | frenar al agente, si corre en una terminal |
+| Options, mantenido 0,6 s | frenar al agente | frenar al agente; al de un chat se lo pide |
 | L1 / R1 | bot anterior / siguiente | bot anterior / siguiente |
 | L2 / R2 | nada | chat anterior / siguiente del bot (solo con el panel abierto) |
 | Touchpad | abrir / cerrar el panel | abrir / cerrar el panel (desde cualquier ventana) |
 
 **Frenar a un agente.** Orca deja que un plugin interrumpa a un agente que corre en una terminal, no
-el chat de un bot. Para un chat el panel lo dice y no se envía nada: usá el botón Detener de ese chat
-en Orca.
+el chat de un bot. Al agente de un chat se lo pide: si Orca muestra que está trabajando, le manda un mensaje
+corto, en el idioma del chat, para que frene y espere. El panel dice «le pedí que frene», y que frenó solo
+cuando Orca lo muestra. Si sigue durante dos minutos, también lo dice: usá el botón Detener de ese chat en Orca.
+
+**Para quién son tus palabras.** El bot, el chat y la pregunta quedan fijos cuando empezás a hablar (o a escribir) y
+acompañan a esas palabras hasta que se envían o se borran: L1 / R1 mientras hablás cambia lo que ves, no quién lo
+recibe. Si la caja tiene palabras para algo distinto de lo que ves, una línea arriba dice para quién son y un botón las
+pasa a lo que ves. Si la pregunta o el chat se cerró, no se envía nada: el panel lo dice y la próxima Cruz se las manda
+al mismo bot como mensaje. Un mensaje que no pudo salir vuelve a la caja.
 
 Condiciones: todos los botones salvo el touchpad actúan solo con Orca al frente (L1 y R1 también). Apretar el touchpad mientras grabás detiene la grabación y deja lo escuchado en la caja de mensaje. El touchpad
 necesita que la tecla de abrir/cerrar (F13, o la libre que nombra el panel) esté registrada. La
@@ -239,7 +246,8 @@ Ajustes → Plugins → Walkie Talkie for Orca.
 La API de plugins de Orca no tiene métodos de bots, así que el worker maneja la CLI `orca`
 (`orca bot list`, `orca orchestration send --to bot:<nombre>`). Las respuestas vuelven por correo a
 una pestaña de terminal chica titulada "Walkie Talkie for Orca", que se abre mientras hay una respuesta
-pendiente y se cierra 30 s después de la última; dejala abierta mientras esperás. Un ayudante de
+pendiente y se queda una hora después de la última (o hasta diez respuestas al mismo mensaje), porque un bot puede decir
+«ya lo miro» y mandar el resultado después; dejala abierta mientras esperás. Un ayudante de
 PowerShell reproduce el audio, otro tiene las teclas globales, y un proceso de Python graba el
 micrófono y corre Whisper (se descarga de memoria tras 10 minutos sin uso). La lógica del ciclo
 (`src/core.ts`) no importa nada de Orca.

@@ -25,7 +25,7 @@ import { join } from 'node:path'
 export type PadButton = 'square' | 'cross' | 'triangle' | 'circle' | 'l1' | 'r1' | 'l2' | 'r2' | 'create' | 'options' | 'touchpad' | 'up' | 'down' | 'left' | 'right'
 /** The four D-pad directions (the hat switch); a diagonal is two of them. */
 export const DPAD: readonly PadButton[] = ['up', 'right', 'down', 'left']
-export type PadFeedback = 'listening' | 'loading' | 'transcribing' | 'thinking' | 'ready' | 'cancelled' | 'accepted' | 'rejected' | 'stopped' | 'switched' | 'blocked' | 'idle'
+export type PadFeedback = 'listening' | 'loading' | 'transcribing' | 'thinking' | 'ready' | 'cancelled' | 'accepted' | 'rejected' | 'asked' | 'stopped' | 'switched' | 'blocked' | 'idle'
 export type Transport = 'usb' | 'bt'
 /** A button went down; `foreground`/`orcaFront`: the window in front at that moment. */
 export type PadPress = { button: PadButton; foreground: string; orcaFront: boolean }
@@ -249,6 +249,8 @@ export const PATTERNS: Record<Exclude<PadFeedback, 'idle'>, Pattern> = {
   accepted: { light: [0, 220, 80], holdMs: 800, pulses: [{ left: 0, right: 140, ms: 70 }], gapMs: 0 },
   // No: red and two long low pulses, nothing like the short high one of a yes.
   rejected: { light: [255, 0, 40], holdMs: 1_200, pulses: [{ left: 150, right: 0, ms: 180 }, { left: 150, right: 0, ms: 180 }], gapMs: 110 },
+  // The agent was asked to stop (not stopped yet): white and one tap.
+  asked: { light: [255, 255, 255], holdMs: 1_200, pulses: [{ left: 90, right: 90, ms: 70 }], gapMs: 0 },
   // The agent really stopped: white and three taps.
   stopped: { light: [255, 255, 255], holdMs: 1_200, pulses: [{ left: 90, right: 90, ms: 70 }, { left: 90, right: 90, ms: 70 }, { left: 90, right: 90, ms: 70 }], gapMs: 70 },
   // Recording while the model still loads: a paler blue and two soft pulses; it turns into `listening`.

@@ -6,7 +6,7 @@ import type { BotView, WalkieState, SendOutcome } from '../src/protocol.ts'
 import { actionFor, type PanelAction } from './keys.ts'
 import { chime, hueFor, hueOfHex, initialOf, MicMeter, scalePicture } from './look.ts'
 import { langOfLocale, t, voiceLabel, type Lang, type MessageKey } from './i18n.ts'
-import { guideFor, hintFor, phaseOf, STEPS, statusLine, stepStates, type EnginePhase, type Phase } from './phase.ts'
+import { draftForLine, guideFor, hintFor, phaseOf, STEPS, statusLine, stepStates, type EnginePhase, type Phase } from './phase.ts'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -34,6 +34,9 @@ const answerEl = $('answer')
 const autoRead = $<HTMLInputElement>('autoread')
 const notice = $('notice')
 const noticeText = $('notice-text')
+const draftForEl = $('draft-for')
+const draftForText = $('draft-for-text')
+const draftHere = $('draft-here')
 const buttons = {
   prev: $<HTMLButtonElement>('prev'),
   next: $<HTMLButtonElement>('next'),
@@ -243,7 +246,7 @@ function render(next: WalkieState): void {
   nameEl.textContent = bot ? bot.name : t(lang, bots.length ? 'panel.pickBot' : 'panel.noBots')
   specialtyEl.textContent = bot ? bot.specialty : ''
   specialtyEl.title = bot ? bot.specialty : ''
-  countEl.textContent = bot ? `${index + 1} / ${bots.length}${bot.server ? ` · ${bot.server}` : ''}${bot.paused ? ` · ${t(lang, 'panel.paused')}` : ''}` : ''
+  countEl.textContent = bot ? `${index + 1} / ${bots.length}${bot.server ? ` · ${bot.server}` : ''}${bot.away ? ` · ${t(lang, 'panel.away')}` : ''}${bot.paused ? ` · ${t(lang, 'panel.paused')}` : ''}` : ''
   const canCycle = bots.filter((b) => !b.paused).length > 1
   buttons.prev.disabled = !canCycle
   buttons.next.disabled = !canCycle
@@ -291,6 +294,10 @@ function render(next: WalkieState): void {
   // Stop applies to anything being read: another bot's answer or a bot name too.
   updateCancel()
   autoRead.checked = next.autoRead
+  const forWhom = draftForLine(next.draftFor, next.draftsWaiting, lang)
+  draftForEl.hidden = !forWhom
+  draftForText.textContent = forWhom ?? ''
+  draftHere.hidden = !next.draftFor?.elsewhere || !next.draft.trim()
   notice.hidden = !next.notice
   noticeText.textContent = next.notice ?? ''
   if (next.focus && next.focus.at !== lastFocusAt) takeFocus(next.focus.at)
@@ -683,6 +690,7 @@ guideToggle.addEventListener('click', () => {
 const SPEEDS = [0, 25, 50, 100]
 speed.addEventListener('click', () => void call('rate.set', { rate: SPEEDS.find((r) => r > (state?.rate ?? 0)) ?? SPEEDS[0] }))
 autoRead.addEventListener('change', () => void call('autoRead.set', { value: autoRead.checked }))
+draftHere.addEventListener('click', () => void call('draft.here'))
 $('notice-close').addEventListener('click', () => void call('notice.dismiss'))
 
 orca.plugin.on('state', (next) => render(next as WalkieState))
@@ -736,10 +744,19 @@ setInterval(() => {
   if (state?.status === 'waiting') showStatus()
 }, 5_000)
 
-const VISIBLE_PING_MS = 2_000
-// Tell the worker whether the panel can be seen: the D-pad only moves on a question then.
-const reportVisible = () => void call('ui.visible', { visible: document.visibilityState === 'visible' })
+const VISIBLE_PING_MS = 1_000
+/** The page has a place on screen: a hidden tab or a closed sidebar may keep it alive with no size. */
+let placed = true
+const seen = () => document.visibilityState === 'visible' && placed && innerWidth > 0 && innerHeight > 0
+// Tell the worker whether the panel can be seen: a press only answers a question then.
+const reportVisible = () => void call('ui.visible', { visible: seen() })
 document.addEventListener('visibilitychange', reportVisible)
+addEventListener('resize', reportVisible)
+addEventListener('pagehide', () => void call('ui.visible', { visible: false }))
+new IntersectionObserver((entries) => {
+  placed = entries[entries.length - 1]?.isIntersecting !== false
+  reportVisible()
+}).observe(document.documentElement)
 // A panel that was closed stops saying so: the worker takes a silence of a few seconds as hidden.
 setInterval(reportVisible, VISIBLE_PING_MS)
 

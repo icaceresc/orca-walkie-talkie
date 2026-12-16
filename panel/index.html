@@ -106,6 +106,10 @@
 
       <section class="compose" aria-label="Message" data-i18n-aria="panel.message">
         <label for="draft" class="visually-hidden" data-i18n="panel.messageFor">Message for the bot</label>
+        <p id="draft-for" class="draft-for" hidden>
+          <span id="draft-for-text"></span>
+          <button id="draft-here" type="button" class="link" data-i18n="panel.draftHere">Make it for what I see</button>
+        </p>
         <textarea id="draft" rows="2" placeholder="□ Talk: what you say appears here" data-i18n-placeholder="panel.placeholder" spellcheck="true"></textarea>
         <p id="mic" class="mic muted small" hidden></p>
       </section>

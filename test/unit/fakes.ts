@@ -48,6 +48,8 @@ export function fakeCli() {
   const unread = new Map<string, Mail[]>()
   const wakers = new Set<() => void>()
   const sent: { from: string; bot: string; subject: string; body: string; chat?: string; id: string }[] = []
+  /** The id each send went out under. */
+  const requests: (string | undefined)[] = []
   const cli = {
     sendGate: null as Gate | null,
     sendErrors: [] as FakeCliError[],
@@ -89,13 +91,15 @@ export function fakeCli() {
       if (result instanceof Error) throw result
       return result
     },
-    async send(request: { from: string; bot: string; subject: string; body: string; chat?: string }): Promise<string> {
+    async send(request: { from: string; bot: string; subject: string; body: string; chat?: string; request?: string }): Promise<string> {
+      requests.push(request.request)
       log.push(`send ${request.bot} from ${request.from}${request.chat ? ` chat ${request.chat}` : ''}`)
       const id = `msg_${++sends}`
       if (cli.sendGate) await cli.sendGate.promise
       const error = cli.sendErrors.shift()
       if (error) throw error
-      sent.push({ ...request, id })
+      const { request: _, ...message } = request
+      sent.push({ ...message, id })
       return id
     },
     async peek(handle: string, _waitMs: number, signal?: AbortSignal): Promise<Mail[]> {
@@ -133,6 +137,7 @@ export function fakeCli() {
     cli,
     log,
     sent,
+    requests,
     /** Puts mail in a mailbox and wakes waiting peeks. */
     deliver(handle: string, ...mail: Mail[]) {
       unread.set(handle, [...(unread.get(handle) ?? []), ...mail])
@@ -185,7 +190,9 @@ export function fakeTimers() {
       return { cancel: () => void (timers.includes(t) && timers.splice(timers.indexOf(t), 1)) }
     },
     fire(ms: number) {
-      const due = timers.filter((t) => t.ms === ms)
+      // A long wait counts from a moment already past, so it may be a few ms short.
+      const slack = ms >= 10 * 60_000 ? 1_000 : 0
+      const due = timers.filter((t) => t.ms <= ms && t.ms >= ms - slack)
       for (const t of due) {
         timers.splice(timers.indexOf(t), 1)
         t.fn()

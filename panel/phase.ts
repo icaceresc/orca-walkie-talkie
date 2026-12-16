@@ -2,7 +2,7 @@
 // and what each controller button does depends on it. Both are decided here, from the worker's
 // state and two flags the panel keeps, so the screen, the buttons' labels and the tests agree.
 // No DOM, no Orca: plain functions.
-import type { WalkieState } from '../src/protocol.ts'
+import type { DraftFor, WalkieState } from '../src/protocol.ts'
 import { t, type Lang } from './i18n.ts'
 
 export type Phase = 'idle' | 'loading' | 'listening' | 'transcribing' | 'sending' | 'thinking' | 'speaking' | 'asking' | 'error'
@@ -196,4 +196,13 @@ export function statusLine(s: WalkieState, listening: boolean, lang: Lang, now =
       if (s.ask) return t(lang, 'status.asking', { bot })
       return t(lang, s.answer ? 'status.readyAnswer' : 'status.ready')
   }
+}
+
+/** The line over the message box: who the words are for, when that is not what is on screen, and how many more wait. */
+export function draftForLine(draftFor: DraftFor | null, waiting: number, lang: Lang): string | null {
+  const more = waiting > 0 ? t(lang, 'panel.draftsWaiting', { n: String(waiting) }) : ''
+  if (!draftFor?.elsewhere) return more || null
+  const who = [draftFor.bot, draftFor.server, draftFor.chat].filter(Boolean).join(' · ')
+  const line = t(lang, draftFor.lost ? 'panel.draftLost' : draftFor.answers ? 'panel.draftAnswer' : 'panel.draftMessage', { who })
+  return more ? `${line} · ${more}` : line
 }

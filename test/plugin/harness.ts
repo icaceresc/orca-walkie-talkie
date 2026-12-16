@@ -38,8 +38,12 @@ export type Options = {
   /** Answers a CLI call itself (undefined: the default answer). */
   cli?: (args: string[], options: RunOptions) => RunResult | Promise<RunResult> | undefined
   voice?: Partial<WorkerDeps['voice']>
+  /** The worker's own pauses (looking again whether an agent stopped); absent: the clock. */
+  sleep?: WorkerDeps['sleep']
   /** What the transcriber's `start` does before it opens the microphone (throw to fail). */
   onStart?: () => Promise<void> | void
+  /** What the transcriber's `stop` does before it gives the words (wait, or throw to fail). */
+  onStop?: () => Promise<void> | void
 }
 
 /** Mounts, runs `body` and always stops the worker, so a failed assertion never leaves it running. */
@@ -97,6 +101,7 @@ async function mountWalkie(options: Options = {}) {
     async stop() {
       sttCalls.push('stop')
       stt.recording = false
+      await options.onStop?.()
       return { text: world.transcript, language: 'es', ms: 5 }
     },
     cancel() {
@@ -117,6 +122,7 @@ async function mountWalkie(options: Options = {}) {
       hotkey: (press) => ((onKey = press), { front: async () => true, key: (a) => (a === 'open' ? 'F13' : undefined), dispose: () => {} }),
       stt: options.noStt ? undefined : stt,
       overlay: options.overlay,
+      ...(options.sleep ? { sleep: options.sleep } : {}),
       ...(options.holdTimersFrom === undefined
         ? {}
         : {
@@ -144,7 +150,7 @@ async function mountWalkie(options: Options = {}) {
     })),
     deactivate
   }
-  const host = mockHost({ settings: { volume: 15, ...options.settings }, storage: options.storage as never })
+  const host = mockHost({ settings: { volume: 15, ...options.settings }, storage: options.storage as never, results: { 'commands.run': { ran: true } } })
   const worker = await mountWorker(main, { host })
   const state = async () => (await worker.request('state.get')) as WalkieState
   for (let i = 0; i < 100 && !(await state()).bots.length; i++) await sleep(10)

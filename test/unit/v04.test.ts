@@ -688,15 +688,17 @@ test('1.2.0: a spoken answer to a one-question card is sent at once; with no que
   await t.core.dispose()
 })
 
-test('1.2.0: a failed send of a finished answer keeps the picks: Cross sends it again', async () => {
+test('1.2.0: words that answer and fail to send come back to the box, still for that question: Cross sends them again', async () => {
   const t = setup({ settings: { autoRead: false, spokenHint: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   t.f.cli.sendErrors.push(new FakeCliError('boom', 'no se pudo'))
   t.core.setDraft('La azul', 1)
   assert.equal((await t.core.send()).outcome, 'failed')
-  assert.deepEqual(t.core.state().ask!.decisions[0].picked, ['La azul'])
-  assert.equal((await t.core.acceptAsk()).outcome, 'answered')
+  assert.equal(t.core.state().ask!.decisions[0].picked, null)
+  assert.deepEqual([t.core.state().draft, t.core.state().draftFor?.answers], ['La azul', true])
+  assert.equal((await t.core.send()).outcome, 'answered')
+  assert.equal(t.core.state().draft, '')
   assert.equal(t.f.sent[0].body, 'Sobre «¿Cuál dejo?»: La azul.')
   await t.core.dispose()
 })

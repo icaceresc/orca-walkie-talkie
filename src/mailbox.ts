@@ -18,13 +18,14 @@
  * - After dispose nothing new starts and nothing is written; dispose waits (bounded) for a
  *   consuming check already under way to be journaled.
  */
+import { randomUUID } from 'node:crypto'
 import { t, type Lang } from '../panel/i18n.ts'
-import { DEAD_MAILBOX_CODES, type Mail } from './bots.ts'
+import { DEAD_MAILBOX_CODES, UNSURE_CODES, type Mail } from './bots.ts'
 
 export type MailboxCli = {
   createMailbox(): Promise<string>
   closeMailbox(handle: string): Promise<'closed' | 'gone'>
-  send(request: { from: string; bot: string; on?: string; subject: string; body: string; chat?: string }): Promise<string>
+  send(request: { from: string; bot: string; on?: string; subject: string; body: string; chat?: string; request?: string }): Promise<string>
   peek(handle: string, waitMs: number, signal?: AbortSignal): Promise<Mail[]>
   consume(handle: string): Promise<Mail[]>
 }
@@ -62,6 +63,10 @@ export type Journal = {
   seen: string[]
   answers: Record<string, StoredAnswer>
   chats: Record<string, string>
+  /** Questions already answered once: a bot may say "on it" first and the result later. `at`: the last answer. */
+  follow?: Record<string, { request: PendingRequest; at: number; answers: number }>
+  /** Sends whose outcome is not known: the same message goes out again under the same id, so it is never a second one. */
+  unsure?: { message: string; mailbox: string; id: string; at: number }[]
 }
 
 export const JOURNAL_KEY = 'journal'
@@ -70,7 +75,15 @@ export const JOURNAL_KEY = 'journal'
  * long task answer late; the answer is in the bot's chat anyway).
  */
 export const ANSWER_TIMEOUT_MS = 6 * 60 * 60_000
-/** The mailbox stays open this long after the last answer, then closes. */
+/**
+ * After an answer the bot may send another one (the result, after "on it"): the mailbox goes on
+ * reading for this long since the last one, and for at most FOLLOW_MAX of them. The same time is
+ * kept for a send whose outcome is not known.
+ */
+export const FOLLOW_MS = 60 * 60_000
+export const FOLLOW_MAX = 10
+const UNSURE_MAX = 5
+/** With nothing more to wait for, the mailbox stays open this long, then closes. */
 export const MAILBOX_GRACE_MS = 30_000
 /** An answer that matches no question yet is kept this long, and at most HOLD_MAX of them. */
 export const HOLD_MS = 10 * 60_000
@@ -164,6 +177,8 @@ export class Mailbox {
   private readonly asks = new Set<Promise<unknown>>()
   /** A consuming check's batch: already marked handled by Orca, not yet journaled. Never dropped. */
   private unjournaled: Mail[] = []
+  private readonly followTimers = new Map<string, Timer>()
+  private unsureTimer: Timer | null = null
   private waiting: Promise<void> | null = null
   private waitAbort: AbortController | null = null
   private closeTimer: Timer | null = null
@@ -236,6 +251,54 @@ export class Mailbox {
     return Object.values(this.j.pending).some((p) => p.bot === bot && p.chatMode === 'dedicated' && !p.chatId)
   }
 
+  /** Something may still arrive. */
+  private awaiting(): boolean {
+    return Object.keys(this.j.pending).length > 0 || Object.keys(this.j.follow ?? {}).length > 0
+  }
+
+  /** The mailbox has to stay: an answer may arrive, or a send may have gone out from it. */
+  private needed(): boolean {
+    return this.awaiting() || (this.j.unsure ?? []).length > 0
+  }
+
+  /** Each answered question stops being read FOLLOW_MS after its last answer. */
+  private armFollow(): void {
+    const follow = this.j.follow ?? {}
+    for (const [id, timer] of this.followTimers) if (!follow[id]) { timer.cancel(); this.followTimers.delete(id) }
+    for (const [id, f] of Object.entries(follow)) {
+      this.followTimers.get(id)?.cancel()
+      this.followTimers.set(id, this.setTimer(() => void this.endFollow([id]), Math.max(1, f.at + FOLLOW_MS - this.now())))
+    }
+  }
+
+  private async endFollow(ids: string[]): Promise<void> {
+    for (const id of ids) { this.followTimers.get(id)?.cancel(); this.followTimers.delete(id) }
+    if (this.stopping) return
+    await this.commit((j) => { for (const id of ids) delete j.follow?.[id] }, true)
+    if (this.awaiting()) return
+    this.waitAbort?.abort()
+    if (!this.waiting) this.scheduleClose()
+  }
+
+  /** The person deleted an unsent message: the same words said later are a new one, not a retry. */
+  async forget(text: string): Promise<void> {
+    const words = text.trim().replace(/[.!?\s]+$/, '')
+    const body = (message: string) => String((JSON.parse(message) as unknown[])[4])
+    if (!words || !this.j.unsure?.some((u) => body(u.message).includes(words))) return
+    // Its mailbox stays open as planned: the first one may have gone out and be answered.
+    await this.commit((j) => { for (const u of j.unsure ?? []) if (body(u.message).includes(words)) u.message = '[]' }, true)
+  }
+
+  private armUnsure(): void {
+    this.unsureTimer?.cancel()
+    this.unsureTimer = null
+    const unsure = this.j.unsure ?? []
+    if (!unsure.length) return
+    this.unsureTimer = this.setTimer(() => {
+      void this.commit((j) => void (j.unsure = []), true).then(() => this.scheduleClose())
+    }, Math.max(1, unsure.at(-1)!.at + FOLLOW_MS - this.now()))
+  }
+
   /** A copy of the journal, for tests and diagnostics. */
   snapshot(): Journal {
     return structuredClone(this.j)
@@ -301,7 +364,10 @@ export class Mailbox {
     this.j = j
     this.loaded = true
     for (const handle of this.j.closing) void this.closeHandle(handle)
-    if (this.j.handle && Object.keys(this.j.pending).length) this.ensureWaiting()
+    this.armFollow()
+    this.armUnsure()
+    if (this.j.handle && this.awaiting()) this.ensureWaiting()
+    else if (this.j.handle && this.needed()) return true
     else if (this.j.handle || Object.keys(this.j.pending).length) {
       await this.expire(Object.keys(this.j.pending), t(this.lang(), 'err.mailboxLost'))
       await this.lock(() => this.retire())
@@ -317,11 +383,13 @@ export class Mailbox {
   async dispose(): Promise<void> {
     this.stopping = true
     this.closeTimer?.cancel()
+    for (const timer of this.followTimers.values()) timer.cancel()
+    this.unsureTimer?.cancel()
     this.waitAbort?.abort()
     // A consuming check or a send already issued finishes and is journaled (bounded).
     await bounded(Promise.allSettled([this.waiting, ...this.asks]), DISPOSE_WAIT_MS)
     if (this.unjournaled.length) this.log(`${this.unjournaled.length} handled mail not journaled at shutdown`)
-    if (this.loaded && !Object.keys(this.j.pending).length && this.inflight === 0) {
+    if (this.loaded && !this.needed() && this.inflight === 0) {
       await bounded(this.lock(() => this.retire()), DISPOSE_WAIT_MS)
     }
     await bounded(this.commits, DISPOSE_WAIT_MS)
@@ -356,6 +424,9 @@ export class Mailbox {
     if (!handle || (expected && handle !== expected)) return
     await this.commit((j) => {
       j.handle = null
+      // What was expected in it can no longer arrive.
+      for (const [id, f] of Object.entries(j.follow ?? {})) if (f.request.mailbox === handle) delete j.follow![id]
+      j.unsure = (j.unsure ?? []).filter((u) => u.mailbox !== handle)
       if (!j.closing.includes(handle)) j.closing.push(handle)
     }, true)
     void this.closeHandle(handle)
@@ -387,11 +458,11 @@ export class Mailbox {
   private scheduleClose(): void {
     this.closeTimer?.cancel()
     this.closeTimer = null
-    if (this.stopping || this.expecting || this.inflight || Object.keys(this.j.pending).length || !this.j.handle) return
+    if (this.stopping || this.expecting || this.inflight || this.needed() || !this.j.handle) return
     const handle = this.j.handle
     this.closeTimer = this.setTimer(() => {
       this.closeTimer = null
-      if (this.stopping || this.expecting || this.inflight || Object.keys(this.j.pending).length) return
+      if (this.stopping || this.expecting || this.inflight || this.needed()) return
       void this.lock(() => this.retire(handle))
     }, MAILBOX_GRACE_MS)
   }
@@ -426,10 +497,15 @@ export class Mailbox {
       for (let attempt = 1; ; attempt++) {
         const from = await this.lock(() => this.open())
         if (this.stopping) throw new ShuttingDown(this.lang())
+        // The same message after a send that may have gone out: under its id, Orca gives that one back.
+        const message = JSON.stringify([request.bot, request.chatMode, request.chatId, request.subject, request.body])
+        const again = this.j.unsure?.find((u) => u.message === message && u.mailbox === from)
+        const id = again?.id ?? randomUUID()
         let messageId: string
         try {
           messageId = await this.cli.send({
             from,
+            request: id,
             ...sendTo(request),
             subject: request.subject,
             body: request.body,
@@ -437,6 +513,14 @@ export class Mailbox {
           })
         } catch (error) {
           const code = (error as { code?: string }).code ?? ''
+          const unsure = UNSURE_CODES.has(code)
+          if (unsure || again) {
+            await this.commit((j) => {
+              j.unsure = (j.unsure ?? []).filter((u) => u.id !== id)
+              if (unsure) j.unsure = [...j.unsure, { message, mailbox: from, id, at: this.now() }].slice(-UNSURE_MAX)
+            }, true)
+            this.armUnsure()
+          }
           if (attempt === 1 && !this.stopping && DEAD_MAILBOX_CODES.has(code)) {
             this.log(`mailbox ${from} is gone (${code}); opening a new one`)
             const lost = Object.entries(this.j.pending).filter(([, p]) => p.mailbox === from).map(([id]) => id)
@@ -449,9 +533,12 @@ export class Mailbox {
         const pending: PendingRequest = { bot: request.bot, at: this.now(), mailbox: from, chatMode: request.chatMode, chatId: request.chatId, subject: request.subject, body: request.body.slice(0, MAX_TEXT), ...(request.remote ? { remote: request.remote } : {}) }
         const accepted = await this.commit((j) => {
           j.pending[messageId] = pending
+          if (again) j.unsure = j.unsure?.filter((u) => u.id !== id)
           this.pruneHeld(j)
           return this.reconcileHeld(j, messageId)
         }, true)
+        if (again) this.armUnsure()
+        if (accepted.length) this.armFollow()
         if (!this.dead) for (const [bot, answer] of accepted) this.events.answer(bot, answer)
         this.ensureWaiting()
         return messageId
@@ -474,7 +561,7 @@ export class Mailbox {
       this.waiting = null
       this.waitAbort = null
       if (this.stopping) return
-      if (Object.keys(this.j.pending).length && this.j.handle) return this.ensureWaiting()
+      if (this.awaiting() && this.j.handle) return this.ensureWaiting()
       this.scheduleClose()
       this.events.changed()
     })
@@ -485,7 +572,7 @@ export class Mailbox {
     while (!signal.aborted) {
       await this.expireOld()
       const handle = this.j.handle
-      if (!this.unjournaled.length && (!handle || !Object.keys(this.j.pending).length)) return
+      if (!this.unjournaled.length && (!handle || !this.awaiting())) return
       try {
         // A consumed batch whose journal write failed is written first, before reading more.
         if (this.unjournaled.length) {
@@ -582,7 +669,7 @@ export class Mailbox {
           continue
         }
         const id = m.requestId ?? ''
-        const request = j.pending[id]
+        const request = j.pending[id] ?? j.follow?.[id]?.request
         if (request && this.matches(m, request)) out.push(this.accept(j, id, request, m))
         else {
           j.held.push({ mail: capMail(m), at: this.now() })
@@ -594,6 +681,7 @@ export class Mailbox {
       return out
     }, false)
     if (this.dead) return
+    if (accepted.length) this.armFollow()
     for (const [bot, answer] of accepted) this.events.answer(bot, answer)
     this.events.changed()
   }
@@ -606,6 +694,9 @@ export class Mailbox {
 
   private accept(j: Journal, id: string, request: PendingRequest, m: Mail): [string, StoredAnswer] {
     delete j.pending[id]
+    const answers = (j.follow?.[id]?.answers ?? 0) + 1
+    j.follow = { ...j.follow, [id]: { request, at: this.now(), answers } }
+    if (answers >= FOLLOW_MAX) delete j.follow[id]
     const answer: StoredAnswer = { text: m.text.slice(0, MAX_TEXT), subject: m.subject, at: this.now(), messageId: m.messageId }
     j.answers[request.bot] = answer
     // A question sent to a new dedicated chat tells us that chat's id.

@@ -59,13 +59,21 @@ are read in Spanish or English, whichever language they are written in.
 | D-pad ← → | nothing | change question (only with the panel open) |
 | ○ Circle | throw the audio away | stop reading / delete the words in the box |
 | ○ Circle, held 0.6 s | throw the audio away | say no to the question on screen |
-| Options, held 0.6 s | stop the agent | stop the agent, if it runs in a terminal |
+| Options, held 0.6 s | stop the agent | stop the agent; the one of a chat is asked to stop |
 | L1 / R1 | previous / next bot | previous / next bot |
 | L2 / R2 | nothing | previous / next chat of the bot (only with the panel open) |
 | Touchpad | open / close the panel | open / close the panel (from any window) |
 
 **Stopping an agent.** Orca lets a plugin interrupt an agent that runs in a terminal, not the chat of
-a bot. For a chat the panel says so and nothing is sent: use the Stop button of that chat in Orca.
+a bot. The agent of a chat is asked to: if Orca shows it working, it gets a short message, in the language
+of the chat, to stop and wait. The panel says "I asked it to stop", and that it stopped only when Orca shows
+it. If it goes on for two minutes the panel says that too: use the Stop button of that chat in Orca.
+
+**Who your words are for.** The bot, the chat and the question are fixed when you start to talk (or type) and stay with
+those words until they are sent or deleted: L1 / R1 while you talk changes what you see, not who hears it. When the
+box holds words for something other than what is on screen, a line over it says who they are for, and a button there
+makes them for what you see. If the question or the chat closed, nothing is sent: the panel says so and the next Cross
+sends them to the same bot as a message. A message that could not be sent comes back to the box.
 
 Conditions: all the buttons except the touchpad act only while Orca is in front (L1 and R1 too). Pressing the touchpad while recording stops the recording and keeps what was heard in the message box. The touchpad needs
 the open/close key (F13 or the free one the panel names) to be registered. Cross answers a bot's
@@ -232,7 +240,8 @@ Settings → Plugins → Walkie Talkie for Orca.
 
 Orca's plugin API has no bot methods, so the worker drives the `orca` CLI (`orca bot list`,
 `orca orchestration send --to bot:<name>`). Answers come back by mail to a small terminal tab
-titled "Walkie Talkie for Orca", opened while an answer is pending and closed 30 s after the last one; keep it
+titled "Walkie Talkie for Orca", opened while an answer is pending and kept for one
+hour after the last one (or ten answers to the same message), because a bot may say "on it" first and send the result later; keep it
 open while you wait. A PowerShell helper plays the audio, another owns the global keys, and a
 Python process records the microphone and runs Whisper (unloaded after 10 minutes idle). The cycle
 logic (`src/core.ts`) has no Orca imports.
