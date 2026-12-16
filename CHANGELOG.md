@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.0
+
+The whole conversation from the controller, with no keyboard. The DualSense helper did not change: there is nothing to reinstall, and going back to 1.2.7 works with the same one.
+
+- **Presses are safe.** A press only answers the question on screen: with the panel closed, or when the question changed or has just appeared, it answers nothing. The same press arriving as a button and as a key acts once, also when it is held.
+- **Circle held** (0.6 s) says no to the question on screen, with its own vibration and colour. A short press never does.
+- **Options held** (0.6 s) stops an agent that runs in a terminal, and says it stopped only once Orca shows it. Orca gives plugins no way to stop a bot chat: the panel says so.
+- After an answer the next question shows at once, with its place ("1 of 3 pending").
+- **L2 and R2** change the chat of the bot. Its title is shown and said, and the message goes there. The panel always opens on the main chat.
+- Two bots with the same name are told apart: each keeps its voice, its answer and its questions. The questions of a bot on a paired server are read and answered on that server.
+- **Recording starts at once**, also the first time: what is said while the voice model loads is kept, and the panel and the controller say it is loading.
+- Triangle and Circle silence the reading first; an unsent message stays.
+- A long answer is read in its main part; Triangle goes on with the rest.
+- Reading speed in the panel: 1, 1.25, 1.5 and 2 times.
+- The panel shows the microphone in use, how long a slow bot has been working, and a map of the buttons ("?").
+- Fix: a controller that disconnects, or a microphone that is unplugged, closes the recording and keeps the words. A recording never passes two minutes. A microphone that does not open is named.
+
 ## 1.2.7
 
 The bots never depend on `orca bot list`.

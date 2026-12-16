@@ -1924,7 +1924,23 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
 }
 .chat-row .ask-step { width: auto; padding: 0 4px; flex: none; }
 
-.mic { margin: 6px 0 0; text-align: center; }
+/* On the box's lower edge, so it takes no height of its own. */
+.compose { position: relative; }
+.mic {
+  position: absolute;
+  right: 14px;
+  bottom: -5px;
+  max-width: 80%;
+  margin: 0;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #0a0d18;
+  font-size: 11px;
+  line-height: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .speed {
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 8px;
@@ -1936,3 +1952,23 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
   cursor: pointer;
 }
 .speed:hover { background: rgba(255, 255, 255, 0.14); }
+
+/* The button map, in the answer's place while there is none (or when asked for with "?"). */
+.guide {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  align-content: center;
+  font-size: 12.5px;
+  line-height: 1.25;
+  color: var(--fg-soft);
+}
+.guide[hidden], .answer[hidden] { display: none; }
+.guide li { display: grid; grid-template-columns: 50px 1fr; gap: 6px; align-items: baseline; }
+.guide .hint-glyph { text-align: center; font-weight: 650; white-space: nowrap; }

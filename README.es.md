@@ -27,9 +27,10 @@ texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese
    hablás. Lo que un bot estaba leyendo se corta en ese instante.
 3. **Enviar** (Cuadrado otra vez): la grabación pasa a texto y va al bot. La Cruz también envía lo
    que ya está en la caja. El Triángulo mientras grabás frena y deja el texto sin enviar.
-4. **El Círculo** siempre nombra lo que hace en ese momento: *Descartar* al grabar, *Borrar* con un
-   mensaje sin enviar, *Callar* mientras se lee una respuesta. Sin nada que hacer, está apagado.
+4. **El Círculo** siempre nombra lo que hace en ese momento: *Descartar* al grabar, *Callar* mientras
+   se lee una respuesta, *Borrar* con un mensaje sin enviar. Sin nada que hacer, está apagado.
 5. **Escuchar**: la respuesta se lee sola al llegar (lectura automática), o de nuevo cuando quieras.
+   De una larga se lee lo principal, y el Triángulo sigue con el resto. La velocidad se elige en el panel.
 6. **Respondé la pregunta de un bot con la cruceta y la Cruz.** Cuando un bot te pregunta algo en
    Orca, el panel muestra las opciones y lee la pregunta en voz alta (con la lectura automática
    activa). La opción recomendada empieza marcada. **Arriba / abajo** mueven entre las opciones,
@@ -38,7 +39,8 @@ texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese
    bot. Si el bot permite varias opciones, la Cruz marca y desmarca y el **Triángulo** confirma las
    marcadas. Si ninguna opción está marcada como recomendada, la Cruz te pide moverte primero: no
    se elige nada a ciegas. El **Cuadrado** responde por voz la pregunta que se ve: lo que digas va
-   como respuesta a esa pregunta, en el chat donde se hizo. El bot recibe la respuesta como un
+   como respuesta a esa pregunta, en el chat donde se hizo. El **Círculo mantenido** 0,6 segundos dice
+   que no. Solo se responde la pregunta que se ve: con el panel cerrado ningún botón responde nada. El bot recibe la respuesta como un
    mensaje en ese chat; Orca deja el item en *Needs you* hasta que el propio bot lo mueva (no se
    encontró un comando para que un plugin responda la tarjeta como lo hacen sus respuestas rápidas).
 
@@ -55,9 +57,16 @@ el idioma en que estén escritas.
 | △ Triángulo | frenar y dejar el texto | volver a escuchar la respuesta / dejar de leer; confirmar las opciones marcadas de una pregunta múltiple |
 | Cruceta ↑ ↓ | nada | mover entre las opciones de una pregunta (solo con el panel abierto) |
 | Cruceta ← → | nada | cambiar de pregunta (solo con el panel abierto) |
-| ○ Círculo | tirar el audio | borrar lo de la caja / dejar de leer |
+| ○ Círculo | tirar el audio | dejar de leer / borrar lo de la caja |
+| ○ Círculo, mantenido 0,6 s | tirar el audio | decir que no a la pregunta que se ve |
+| Options, mantenido 0,6 s | frenar al agente | frenar al agente, si corre en una terminal |
 | L1 / R1 | bot anterior / siguiente | bot anterior / siguiente |
+| L2 / R2 | nada | chat anterior / siguiente del bot (solo con el panel abierto) |
 | Touchpad | abrir / cerrar el panel | abrir / cerrar el panel (desde cualquier ventana) |
+
+**Frenar a un agente.** Orca deja que un plugin interrumpa a un agente que corre en una terminal, no
+el chat de un bot. Para un chat el panel lo dice y no se envía nada: usá el botón Detener de ese chat
+en Orca.
 
 Condiciones: todos los botones salvo el touchpad actúan solo con Orca al frente (L1 y R1 también). Apretar el touchpad mientras grabás detiene la grabación y deja lo escuchado en la caja de mensaje. El touchpad
 necesita que la tecla de abrir/cerrar (F13, o la libre que nombra el panel) esté registrada. La

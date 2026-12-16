@@ -90,6 +90,18 @@
 
       <section class="reply" aria-label="Answer" data-i18n-aria="panel.reply">
         <div id="answer" class="answer" tabindex="0" aria-label="Latest answer" data-i18n-aria="panel.lastAnswer"></div>
+        <ul id="guide" class="guide" aria-label="What each button does" data-i18n-aria="panel.guide" hidden>
+          <li><span class="hint-glyph square" aria-hidden="true">□</span><span data-i18n="guide.talk">Talk, then send</span></li>
+          <li><span class="hint-glyph cross" aria-hidden="true">✕</span><span data-i18n="guide.send">Send, or choose</span></li>
+          <li><span class="hint-glyph triangle" aria-hidden="true">△</span><span data-i18n="guide.listen">Listen, go on, silence</span></li>
+          <li><span class="hint-glyph circle" aria-hidden="true">○</span><span data-i18n="guide.circle">Silence, discard, delete</span></li>
+          <li><span class="hint-glyph circle" aria-hidden="true">○</span><span data-i18n="guide.no">Held: say no</span></li>
+          <li><span class="hint-glyph shoulder" aria-hidden="true">Options</span><span data-i18n="guide.stop">Held: stop the agent</span></li>
+          <li><span class="hint-glyph shoulder" aria-hidden="true">L1 R1</span><span data-i18n="guide.bot">Change bot</span></li>
+          <li><span class="hint-glyph shoulder" aria-hidden="true">L2 R2</span><span data-i18n="guide.chat">Change chat</span></li>
+          <li><span class="hint-glyph shoulder" aria-hidden="true">↑↓ ←→</span><span data-i18n="guide.move">Move through options</span></li>
+          <li><span class="hint-glyph shoulder" aria-hidden="true">▭</span><span data-i18n="guide.open">Open or close</span></li>
+        </ul>
       </section>
 
       <section class="compose" aria-label="Message" data-i18n-aria="panel.message">
@@ -156,6 +168,7 @@
           </span>
           <span data-i18n="panel.hintClose">close</span>
         </span>
+        <button id="guide-toggle" class="speed" type="button" title="What each button does" aria-expanded="false" data-i18n-title="panel.guide" data-i18n-aria="panel.guide">?</button>
         <button id="speed" class="speed" type="button" title="Reading speed" data-i18n-title="panel.speed" data-i18n-aria="panel.speed">1×</button>
         <label class="toggle"><input id="autoread" type="checkbox" /><span data-i18n="panel.autoRead">read aloud</span></label>
       </footer>

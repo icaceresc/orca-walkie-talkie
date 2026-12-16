@@ -27,9 +27,10 @@ goes to the bot you picked, and the answer is read aloud in the bot's own voice.
    Whatever a bot was reading is cut at that instant.
 3. **Send** (Square again): the recording becomes text and goes to the bot. Cross also sends words
    already in the box. Triangle while recording stops and keeps the text without sending.
-4. **Circle** always names what it does right now: *Descartar* while recording, *Borrar* with an
-   unsent message, *Callar* while an answer is read. With nothing to do it is dimmed.
-5. **Listen**: the answer is read aloud when it arrives (Auto-read), or again on demand.
+4. **Circle** always names what it does right now: *Discard* while recording, *Silence* while an
+   answer is read, *Delete* with an unsent message. With nothing to do it is dimmed.
+5. **Listen**: the answer is read aloud when it arrives (Auto-read), or again on demand. A long one
+   is read in its main part, and Triangle goes on with the rest. The panel sets the speed.
 6. **Answer a bot's question with the D-pad and Cross.** When a bot asks you something in Orca,
    the panel shows the options and reads the question aloud (with Auto-read on). The recommended
    option starts highlighted. **Up / down** move between the options, **left / right** change to
@@ -38,7 +39,8 @@ goes to the bot you picked, and the answer is read aloud in the bot's own voice.
    several options, Cross ticks and unticks and **Triangle** confirms the ticked set. If no option
    is marked as recommended, Cross asks you to move first: nothing is chosen blind.
    **Square** answers the question on screen by voice: whatever you say goes as the answer to that
-   question, in the chat where it was asked. The bot receives the answer as a message in that chat;
+   question, in the chat where it was asked. **Circle held** for 0.6 seconds says no. Only the
+   question on screen can be answered: with the panel closed no press answers anything. The bot receives the answer as a message in that chat;
    Orca keeps the item in *Needs you* until the bot itself moves it (no command was found for a plugin
    to answer the card as the owner does with its quick replies).
 
@@ -55,9 +57,15 @@ are read in Spanish or English, whichever language they are written in.
 | △ Triangle | stop, keep the text | listen to the answer again / stop reading; confirm the ticked options of a multiple question |
 | D-pad ↑ ↓ | nothing | move between a question's options (only with the panel open) |
 | D-pad ← → | nothing | change question (only with the panel open) |
-| ○ Circle | throw the audio away | delete the words in the box / stop reading |
+| ○ Circle | throw the audio away | stop reading / delete the words in the box |
+| ○ Circle, held 0.6 s | throw the audio away | say no to the question on screen |
+| Options, held 0.6 s | stop the agent | stop the agent, if it runs in a terminal |
 | L1 / R1 | previous / next bot | previous / next bot |
+| L2 / R2 | nothing | previous / next chat of the bot (only with the panel open) |
 | Touchpad | open / close the panel | open / close the panel (from any window) |
+
+**Stopping an agent.** Orca lets a plugin interrupt an agent that runs in a terminal, not the chat of
+a bot. For a chat the panel says so and nothing is sent: use the Stop button of that chat in Orca.
 
 Conditions: all the buttons except the touchpad act only while Orca is in front (L1 and R1 too). Pressing the touchpad while recording stops the recording and keeps what was heard in the message box. The touchpad needs
 the open/close key (F13 or the free one the panel names) to be registered. Cross answers a bot's

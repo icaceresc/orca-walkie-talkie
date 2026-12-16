@@ -50,6 +50,8 @@ const prevMedal = $('prev-medal')
 const nextMedal = $('next-medal')
 const talkLabel = $('talk-label')
 const voiceSelect = $<HTMLSelectElement>('voice')
+const guideEl = $('guide')
+const guideToggle = $<HTMLButtonElement>('guide-toggle')
 const micEl = $('mic')
 const speed = $<HTMLButtonElement>('speed')
 const chatRow = $('chat')
@@ -275,6 +277,8 @@ function render(next: WalkieState): void {
   if (next.answer && next.answer.at !== lastAnswerAt) {
     // A new answer (not the one already shown when the panel loaded).
     if (previous && previous.selected === next.selected) {
+      // An answer that arrives is what matters now.
+      guideWanted = null
       chime('answer')
       answerEl.classList.remove('fresh')
       void answerEl.offsetWidth
@@ -282,6 +286,7 @@ function render(next: WalkieState): void {
     }
     lastAnswerAt = next.answer.at
   }
+  showGuide()
   answerEl.dataset.empty = bot ? t(lang, 'panel.answerHere', { bot: bot.name }) : ''
   // Stop applies to anything being read: another bot's answer or a bot name too.
   updateCancel()
@@ -662,6 +667,18 @@ buttons.listen.addEventListener('click', () => void run('listen'))
 buttons.cancel.addEventListener('click', () => void run('cancel'))
 voiceSelect.addEventListener('change', () => {
   if (state?.selected) void call('voice.set', { bot: state.selected, voice: voiceSelect.value })
+})
+/** Opened or closed by hand; until then the guide shows while there is no answer or question to show. */
+let guideWanted: boolean | null = null
+function showGuide(): void {
+  const open = guideWanted ?? Boolean(state?.selected && !state.answer && !state.ask)
+  guideEl.hidden = !open
+  answerEl.hidden = open
+  guideToggle.setAttribute('aria-expanded', String(open))
+}
+guideToggle.addEventListener('click', () => {
+  guideWanted = guideEl.hidden
+  showGuide()
 })
 const SPEEDS = [0, 25, 50, 100]
 speed.addEventListener('click', () => void call('rate.set', { rate: SPEEDS.find((r) => r > (state?.rate ?? 0)) ?? SPEEDS[0] }))

@@ -35,6 +35,16 @@ test('the panel marks only words that exist in both languages', () => {
   for (const key of used) assert.ok(known.has(key), `${key} is not a message`)
 })
 
+test('the button map on screen names every button, in both languages', () => {
+  const html = readFileSync(new URL('../../panel/index.html', import.meta.url), 'utf8')
+  const guide = html.slice(html.indexOf('<ul id="guide"'), html.indexOf('</ul>', html.indexOf('<ul id="guide"')))
+  for (const button of ['□', '✕', '△', '○', 'Options', 'L1 R1', 'L2 R2', '↑↓ ←→', '▭']) assert.ok(guide.includes(`>${button}<`), button)
+  const keys = [...guide.matchAll(/data-i18n="([\w.]+)"/g)].map((m) => m[1] as MessageKey)
+  assert.equal(keys.length, 10)
+  for (const key of keys) assert.notEqual(t('en', key), t('es', key), key)
+  assert.match(t('es', 'guide.no'), /Mantenido.*no/)
+})
+
 test('Spanish for any Spanish locale, English for the rest; a forced language wins', () => {
   for (const locale of ['es', 'es-AR', 'es-419', 'ES-mx', 'es_ES']) assert.equal(langOfLocale(locale), 'es', locale)
   for (const locale of ['en', 'en-US', 'pt-BR', 'zh-CN', 'esperanto', '', null, undefined]) assert.equal(langOfLocale(locale), 'en', String(locale))

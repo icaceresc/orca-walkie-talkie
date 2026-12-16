@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "walkie",
   "name": "Walkie Talkie for Orca",
-  "version": "1.2.7",
+  "version": "1.3.0",
   "icon": "assets/icon.png",
   "description": "Talk to your Orca Bots with your voice: pick a bot, dictate (local Whisper, Spanish or English), send, and hear the answer read aloud. Windows; a game controller (DualSense) can drive it.",
   "author": {
@@ -61,7 +61,7 @@
       },
       {
         "id": "cancel",
-        "title": "Walkie Talkie for Orca: Circle (discard the recording, delete the unsent message or stop the reading)"
+        "title": "Walkie Talkie for Orca: Circle (discard the recording, stop the reading or delete the unsent message)"
       },
       {
         "id": "previousBot",
