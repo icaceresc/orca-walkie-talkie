@@ -65,8 +65,8 @@ export type Journal = {
   chats: Record<string, string>
   /** Questions already answered once: a bot may say "on it" first and the result later. `at`: the last answer. */
   follow?: Record<string, { request: PendingRequest; at: number; answers: number }>
-  /** Sends whose outcome is not known: the same message goes out again under the same id, so it is never a second one. */
-  unsure?: { message: string; mailbox: string; id: string; at: number }[]
+  /** Sends whose outcome is not known (on their way, or never confirmed), by the id they went out under: one may be answered. */
+  unsure?: { id: string; at: number; request: PendingRequest }[]
 }
 
 export const JOURNAL_KEY = 'journal'
@@ -144,7 +144,7 @@ function bounded(promise: Promise<unknown>, ms: number): Promise<unknown> {
   return Promise.race([promise.catch(() => {}), new Promise((r) => setTimeout(r, ms).unref?.())])
 }
 
-type AskRequest = { bot: string; remote?: RemoteBot; subject: string; body: string; chatMode: ChatMode; chatId: string | null }
+export type AskRequest = { bot: string; remote?: RemoteBot; subject: string; body: string; chatMode: ChatMode; chatId: string | null }
 const sendTo = (r: { bot: string; remote?: RemoteBot }) => (r.remote ? { bot: r.remote.id, on: r.remote.on } : { bot: r.bot })
 const sameBot = (a: string | null, b: string) => !!a && a.toLowerCase() === b.toLowerCase()
 const capMail = (m: Mail): Mail => (m.text.length > MAX_TEXT ? { ...m, text: m.text.slice(0, MAX_TEXT) } : m)
@@ -179,6 +179,8 @@ export class Mailbox {
   private unjournaled: Mail[] = []
   private readonly followTimers = new Map<string, Timer>()
   private unsureTimer: Timer | null = null
+  /** The ids of the sends the CLI is running now. */
+  private readonly sending = new Set<string>()
   private waiting: Promise<void> | null = null
   private waitAbort: AbortController | null = null
   private closeTimer: Timer | null = null
@@ -253,12 +255,7 @@ export class Mailbox {
 
   /** Something may still arrive. */
   private awaiting(): boolean {
-    return Object.keys(this.j.pending).length > 0 || Object.keys(this.j.follow ?? {}).length > 0
-  }
-
-  /** The mailbox has to stay: an answer may arrive, or a send may have gone out from it. */
-  private needed(): boolean {
-    return this.awaiting() || (this.j.unsure ?? []).length > 0
+    return Object.keys(this.j.pending).length > 0 || Object.keys(this.j.follow ?? {}).length > 0 || !!this.j.unsure?.length
   }
 
   /** Each answered question stops being read FOLLOW_MS after its last answer. */
@@ -275,28 +272,31 @@ export class Mailbox {
     for (const id of ids) { this.followTimers.get(id)?.cancel(); this.followTimers.delete(id) }
     if (this.stopping) return
     await this.commit((j) => { for (const id of ids) delete j.follow?.[id] }, true)
-    if (this.awaiting()) return
-    this.waitAbort?.abort()
-    if (!this.waiting) this.scheduleClose()
+    this.settle()
   }
 
-  /** The person deleted an unsent message: the same words said later are a new one, not a retry. */
-  async forget(text: string): Promise<void> {
-    const words = text.trim().replace(/[.!?\s]+$/, '')
-    const body = (message: string) => String((JSON.parse(message) as unknown[])[4])
-    if (!words || !this.j.unsure?.some((u) => body(u.message).includes(words))) return
-    // Its mailbox stays open as planned: the first one may have gone out and be answered.
-    await this.commit((j) => { for (const u of j.unsure ?? []) if (body(u.message).includes(words)) u.message = '[]' }, true)
-  }
-
+  /** A send with no known outcome stops being waited for FOLLOW_MS after it. */
   private armUnsure(): void {
     this.unsureTimer?.cancel()
     this.unsureTimer = null
-    const unsure = this.j.unsure ?? []
-    if (!unsure.length) return
-    this.unsureTimer = this.setTimer(() => {
-      void this.commit((j) => void (j.unsure = []), true).then(() => this.scheduleClose())
-    }, Math.max(1, unsure.at(-1)!.at + FOLLOW_MS - this.now()))
+    const first = this.j.unsure?.[0]
+    if (!first || this.stopping) return
+    this.unsureTimer = this.setTimer(() => void this.endUnsure(), Math.max(1, first.at + FOLLOW_MS - this.now()))
+  }
+
+  private async endUnsure(): Promise<void> {
+    if (this.stopping) return
+    const [first] = this.j.unsure ?? []
+    await this.commit((j) => void (j.unsure = j.unsure?.filter((u) => u.id !== first?.id)), true)
+    this.armUnsure()
+    this.settle()
+  }
+
+  /** Nothing more may arrive: the reading stops and the mailbox closes a while later. */
+  private settle(): void {
+    if (this.awaiting()) return
+    this.waitAbort?.abort()
+    if (!this.waiting) this.scheduleClose()
   }
 
   /** A copy of the journal, for tests and diagnostics. */
@@ -359,6 +359,7 @@ export class Mailbox {
     }
     const s = stored as Partial<Journal> | null
     const j = s && typeof s === 'object' && s.v === 1 ? { ...emptyJournal(), ...s, v: 1 as const } : emptyJournal()
+    j.unsure = (j.unsure ?? []).filter((u) => u.request)
     this.pruneHeld(j)
     for (const a of Object.values(j.answers)) if (a.text.length > MAX_TEXT) a.text = a.text.slice(0, MAX_TEXT)
     this.j = j
@@ -367,7 +368,6 @@ export class Mailbox {
     this.armFollow()
     this.armUnsure()
     if (this.j.handle && this.awaiting()) this.ensureWaiting()
-    else if (this.j.handle && this.needed()) return true
     else if (this.j.handle || Object.keys(this.j.pending).length) {
       await this.expire(Object.keys(this.j.pending), t(this.lang(), 'err.mailboxLost'))
       await this.lock(() => this.retire())
@@ -389,7 +389,7 @@ export class Mailbox {
     // A consuming check or a send already issued finishes and is journaled (bounded).
     await bounded(Promise.allSettled([this.waiting, ...this.asks]), DISPOSE_WAIT_MS)
     if (this.unjournaled.length) this.log(`${this.unjournaled.length} handled mail not journaled at shutdown`)
-    if (this.loaded && !this.needed() && this.inflight === 0) {
+    if (this.loaded && !this.awaiting() && this.inflight === 0) {
       await bounded(this.lock(() => this.retire()), DISPOSE_WAIT_MS)
     }
     await bounded(this.commits, DISPOSE_WAIT_MS)
@@ -426,7 +426,7 @@ export class Mailbox {
       j.handle = null
       // What was expected in it can no longer arrive.
       for (const [id, f] of Object.entries(j.follow ?? {})) if (f.request.mailbox === handle) delete j.follow![id]
-      j.unsure = (j.unsure ?? []).filter((u) => u.mailbox !== handle)
+      j.unsure = (j.unsure ?? []).filter((u) => u.request.mailbox !== handle)
       if (!j.closing.includes(handle)) j.closing.push(handle)
     }, true)
     void this.closeHandle(handle)
@@ -458,11 +458,11 @@ export class Mailbox {
   private scheduleClose(): void {
     this.closeTimer?.cancel()
     this.closeTimer = null
-    if (this.stopping || this.expecting || this.inflight || this.needed() || !this.j.handle) return
+    if (this.stopping || this.expecting || this.inflight || this.awaiting() || !this.j.handle) return
     const handle = this.j.handle
     this.closeTimer = this.setTimer(() => {
       this.closeTimer = null
-      if (this.stopping || this.expecting || this.inflight || this.needed()) return
+      if (this.stopping || this.expecting || this.inflight || this.awaiting()) return
       void this.lock(() => this.retire(handle))
     }, MAILBOX_GRACE_MS)
   }
@@ -472,11 +472,13 @@ export class Mailbox {
   /**
    * Sends a question and registers it; answers its messageId. Once the CLI has accepted the
    * send it is never repeated: if the journal write then fails, the question stays registered in
-   * memory (and is written with the next commit) and the answer is still awaited.
+   * memory (and is written with the next commit) and the answer is still awaited. `id`: what Orca
+   * knows this message by; given again for a send that may have left, it does not go out twice.
+   * An empty messageId: it had already gone out, and its answer cannot arrive here.
    */
-  async ask(request: AskRequest): Promise<string> {
+  async ask(request: AskRequest, id: string = randomUUID()): Promise<string> {
     if (this.stopping) throw new ShuttingDown(this.lang())
-    const run = this.askTracked(request)
+    const run = this.askTracked(request, id)
     this.asks.add(run)
     try {
       return await run
@@ -485,11 +487,12 @@ export class Mailbox {
     }
   }
 
-  private async askTracked(request: AskRequest): Promise<string> {
+  private async askTracked(request: AskRequest, id: string): Promise<string> {
     await this.ready
     if (!this.loaded) throw new Error('storage is not readable yet; try again')
     const newChat = request.chatMode === 'dedicated' && !request.chatId
     this.inflight++
+    this.sending.add(id)
     if (newChat) this.newChatSends.add(request.bot)
     this.closeTimer?.cancel()
     this.closeTimer = null
@@ -497,10 +500,11 @@ export class Mailbox {
       for (let attempt = 1; ; attempt++) {
         const from = await this.lock(() => this.open())
         if (this.stopping) throw new ShuttingDown(this.lang())
-        // The same message after a send that may have gone out: under its id, Orca gives that one back.
-        const message = JSON.stringify([request.bot, request.chatMode, request.chatId, request.subject, request.body])
-        const again = this.j.unsure?.find((u) => u.message === message && u.mailbox === from)
-        const id = again?.id ?? randomUUID()
+        const pending: PendingRequest = { bot: request.bot, at: this.now(), mailbox: from, chatMode: request.chatMode, chatId: request.chatId, subject: request.subject, body: request.body.slice(0, MAX_TEXT), ...(request.remote ? { remote: request.remote } : {}) }
+        // Journaled before it goes: if this stops halfway, its answer is still expected here.
+        const others = (j: Journal) => (j.unsure ?? []).filter((u) => u.id !== id)
+        const earlier = this.j.unsure?.find((u) => u.id === id)
+        await this.commit((j) => void (j.unsure = [...others(j), { id, at: pending.at, request: pending }].slice(-UNSURE_MAX)), true)
         let messageId: string
         try {
           messageId = await this.cli.send({
@@ -513,38 +517,46 @@ export class Mailbox {
           })
         } catch (error) {
           const code = (error as { code?: string }).code ?? ''
-          const unsure = UNSURE_CODES.has(code)
-          if (unsure || again) {
-            await this.commit((j) => {
-              j.unsure = (j.unsure ?? []).filter((u) => u.id !== id)
-              if (unsure) j.unsure = [...j.unsure, { message, mailbox: from, id, at: this.now() }].slice(-UNSURE_MAX)
-            }, true)
-            this.armUnsure()
+          const known = !!code && !UNSURE_CODES.has(code)
+          this.sending.delete(id)
+          const early = await this.commit((j) => {
+            if (known) j.unsure = earlier ? [earlier, ...others(j)] : others(j)
+            return known ? [] : this.adoptHeld(j)
+          }, true)
+          this.armUnsure()
+          this.tell(early)
+          if (!known) this.ensureWaiting()
+          if (attempt === 1 && code === 'request_mismatch') {
+            // Orca keeps this id for a message it took before, from a mailbox that is gone.
+            this.log(`${id} had already gone out`)
+            return ''
           }
           if (attempt === 1 && !this.stopping && DEAD_MAILBOX_CODES.has(code)) {
             this.log(`mailbox ${from} is gone (${code}); opening a new one`)
             const lost = Object.entries(this.j.pending).filter(([, p]) => p.mailbox === from).map(([id]) => id)
             await this.expire(lost, t(this.lang(), 'err.mailboxClosed'))
             await this.lock(() => this.retire(from))
+            this.sending.add(id)
             continue
           }
           throw error
         }
-        const pending: PendingRequest = { bot: request.bot, at: this.now(), mailbox: from, chatMode: request.chatMode, chatId: request.chatId, subject: request.subject, body: request.body.slice(0, MAX_TEXT), ...(request.remote ? { remote: request.remote } : {}) }
         const accepted = await this.commit((j) => {
+          j.unsure = others(j)
+          // Answered before Orca said it had left: nobody waits for the first answer.
+          if (j.follow?.[messageId]) return []
           j.pending[messageId] = pending
-          if (again) j.unsure = j.unsure?.filter((u) => u.id !== id)
           this.pruneHeld(j)
           return this.reconcileHeld(j, messageId)
         }, true)
-        if (again) this.armUnsure()
-        if (accepted.length) this.armFollow()
-        if (!this.dead) for (const [bot, answer] of accepted) this.events.answer(bot, answer)
+        this.armUnsure()
+        this.tell(accepted)
         this.ensureWaiting()
         return messageId
       }
     } finally {
       this.inflight--
+      this.sending.delete(id)
       if (newChat) this.newChatSends.delete(request.bot)
       this.scheduleClose()
       this.events.changed()
@@ -669,7 +681,7 @@ export class Mailbox {
           continue
         }
         const id = m.requestId ?? ''
-        const request = j.pending[id] ?? j.follow?.[id]?.request
+        const request = j.pending[id] ?? j.follow?.[id]?.request ?? this.doubtful(j, m)
         if (request && this.matches(m, request)) out.push(this.accept(j, id, request, m))
         else {
           j.held.push({ mail: capMail(m), at: this.now() })
@@ -681,9 +693,28 @@ export class Mailbox {
       return out
     }, false)
     if (this.dead) return
-    if (accepted.length) this.armFollow()
-    for (const [bot, answer] of accepted) this.events.answer(bot, answer)
+    this.tell(accepted)
     this.events.changed()
+  }
+
+  private tell(accepted: [string, StoredAnswer][]): void {
+    if (accepted.length) this.armFollow()
+    if (!this.dead) for (const [bot, answer] of accepted) this.events.answer(bot, answer)
+  }
+
+  /** An answer to no question known here is for the send whose outcome was never known. */
+  private doubtful(j: Journal, m: Mail): PendingRequest | undefined {
+    return m.requestId ? j.unsure?.find((u) => !this.sending.has(u.id) && this.matches(m, u.request))?.request : undefined
+  }
+
+  private adoptHeld(j: Journal): [string, StoredAnswer][] {
+    const out: [string, StoredAnswer][] = []
+    j.held = j.held.filter(({ mail }) => {
+      const request = this.doubtful(j, mail)
+      if (request) out.push(this.accept(j, mail.requestId!, request, mail))
+      return !request
+    })
+    return out
   }
 
   private matches(m: Mail, request: PendingRequest): boolean {

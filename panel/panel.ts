@@ -117,6 +117,10 @@ let lastStatus = ''
 /** The draft the worker last knew from this panel, and the panel's edit counter. */
 let synced = ''
 let revision = 0
+/** When the person last typed, and whether a message came to the box that is not shown yet. */
+let typedAt = 0
+let unseen = false
+const TYPING_MS = 1_500
 let lastFocusAt = 0
 /** A local message that stays until the next action (e.g. the box could not take focus). */
 let hint: string | null = null
@@ -138,6 +142,7 @@ function updateGuide(): void {
   const input = {
     phase,
     hasText: Boolean(box.value.trim()),
+    aside: Boolean(state?.draftFor?.aside),
     hasAnswer: Boolean(state?.answer),
     hasMore: Boolean(state?.more),
     canRetry: Boolean(state?.ask?.decisions.every((d) => d.picked)),
@@ -147,7 +152,7 @@ function updateGuide(): void {
     askTicked: state?.ask?.decisions[state.ask.current]?.ticked.length ?? 0
   }
   const guide = guideFor(input, lang)
-  const accepting = Boolean(state?.ask && !input.hasText && !listening)
+  const accepting = Boolean(state?.ask && (!input.hasText || input.aside) && !listening)
   buttons.send.dataset.accept = accepting ? 'true' : 'false'
   talkLabel.textContent = guide.talk ?? t(lang, 'verb.talk')
   sendLabel.textContent = guide.send ?? t(lang, 'verb.send')
@@ -156,7 +161,7 @@ function updateGuide(): void {
   cancelLabel.textContent = guide.cancel ?? ''
   hintCircleText.textContent = guide.cancel ? guide.cancel.toLowerCase() : ''
   hintCircle.style.visibility = guide.cancel ? 'visible' : 'hidden'
-  askHint.dataset.draft = input.hasText ? 'true' : 'false'
+  askHint.dataset.draft = input.hasText && !input.aside ? 'true' : 'false'
   // A button with nothing to do is off; the guide decides, so the label and the button never disagree.
   buttons.listen.disabled = !guide.listen
   buttons.cancel.disabled = !guide.cancel
@@ -254,8 +259,15 @@ function render(next: WalkieState): void {
   // The worker cleared or changed the draft (a send from a shortcut): follow it, unless the
   // person typed since.
   if (next.draft !== synced && box.value === synced) {
-    box.value = next.draft
-    synced = next.draft
+    // A message that comes back must not land under the fingers of someone typing: it shows when they pause.
+    if (next.draft && document.activeElement === box && Date.now() - typedAt < TYPING_MS) {
+      unseen = true
+      setTimeout(() => state && render(state), TYPING_MS)
+    } else {
+      box.value = next.draft
+      synced = next.draft
+      unseen = false
+    }
   }
   // Keep counting from the worker's revision (it outlives a panel reload): a revision is sent once.
   revision = Math.max(revision, next.revision)
@@ -486,7 +498,8 @@ async function call<T = WalkieState>(name: string, input?: unknown): Promise<T |
 function syncDraft(): void {
   if (box.value === synced) return
   synced = box.value
-  void call('draft.set', { text: box.value, revision: ++revision })
+  void call('draft.set', { text: box.value, revision: ++revision, ...(unseen ? { unseen } : {}) })
+  unseen = false
 }
 
 /**
@@ -582,7 +595,8 @@ async function run(action: PanelAction): Promise<void> {
       }
       // The box is the truth while the panel is in use: send exactly what it shows now.
       const text = box.value
-      if (!text.trim()) {
+      // Words that lost their destination are not for the question on screen: the press is the question's.
+      if (!text.trim() || (state?.draftFor?.aside && text === synced)) {
         // Nothing typed: Cross accepts the bot's marked option when it asked something.
         if (state?.ask) {
           await call('ask.accept', { eventId: state.ask.eventId })
@@ -608,7 +622,7 @@ async function run(action: PanelAction): Promise<void> {
     }
     case 'listen':
       // A multiple question with options ticked: Triangle confirms them instead of reading again.
-      if (state?.ask && !box.value.trim() && !listening && state.ask.decisions[state.ask.current]?.multi && state.ask.decisions[state.ask.current].ticked.length) {
+      if (state?.ask && (!box.value.trim() || state.draftFor?.aside) && !listening && state.ask.decisions[state.ask.current]?.multi && state.ask.decisions[state.ask.current].ticked.length) {
         await call('ask.submit', { eventId: state.ask.eventId })
         return
       }
@@ -660,6 +674,7 @@ document.addEventListener('keydown', (e) => {
 })
 
 box.addEventListener('input', () => {
+  typedAt = Date.now()
   syncDraft()
   updateGuide()
   updateCancel()

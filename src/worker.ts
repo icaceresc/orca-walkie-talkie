@@ -164,12 +164,14 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       void c.refreshBots().catch((error) => orca.log(`bot list failed: ${(error as Error).message}`))
       return c.state()
     })
-    panels.handle('draft.set', ({ text, revision }) => {
-      c.setDraft(String(text ?? ''), Number(revision), askInView())
+    panels.handle('draft.set', ({ text, revision, unseen }) => {
+      c.setDraft(String(text ?? ''), Number(revision), askInView(), unseen === true)
       return { ok: true as const }
     })
     panels.handle('draft.here', () => c.aimDraftHere(askInView()))
     panels.handle('send', ({ text, revision, eventId }) => {
+      // It just came back to the box: the press was for what was there before.
+      if (c.justReturned) return { outcome: 'busy' as const, state: c.state() }
       // The same guard as the Cross key: while the words are being recorded or finished, the box
       // does not hold them yet, so a send now would go ahead of what was said.
       if (listening || finishing || starting || startingWin) return { outcome: 'busy' as const, state: c.state() }
@@ -268,13 +270,18 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     const justAppeared = () => now() - onScreen.since < ASK_SETTLE_MS
     /** The question a press may answer now. */
     const askInView = () => (inView() && !justAppeared() ? (c.state().ask?.eventId ?? null) : null)
+    /** What opens starts on the main chat, and says again what is in the box if it lost its destination. */
+    const onOpen = () => {
+      c.mainChats()
+      if (c.state().draftFor?.lost) c.tellBox()
+    }
     panels.handle('ui.visible', ({ visible }) => {
       if ((visible === true) !== panelVisible) orca.log(`panel ${visible === true ? 'shown' : 'hidden'}`)
       const opens = visible === true && !overlay?.isOpen && (!panelVisible || now() - panelSeenAt >= PANEL_GONE_MS) && !capturing()
       panelVisible = visible === true
       panelSeenAt = now()
       // It starts on the main chat every time it opens (never in the middle of a message).
-      if (opens) c.mainChats()
+      if (opens) onOpen()
       return { ok: true as const }
     })
 
@@ -351,7 +358,9 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       orca.log(`talk: recording ended: ${why}`)
       await stopListening(why)
       const { outcome, error } = heard
-      c.showNotice(`${t(c.ui, `why.${why}`, vars)} ${t(c.ui, why === 'engineLost' && outcome !== 'text' ? 'kept.lost' : `kept.${outcome}`, { error })}`)
+      const said = `${t(c.ui, `why.${why}`, vars)} ${t(c.ui, why === 'engineLost' && outcome !== 'text' ? 'kept.lost' : `kept.${outcome}`, { error })}`
+      if (outcome === 'text') c.showBoxNotice(said)
+      else c.showNotice(said)
       endIfIdle()
     }
     stt?.onLost?.(({ reason, mic: lost }) => void keepRecording(reason === 'mic-lost' ? 'micLost' : 'engineLost', { mic: lost || mic }))
@@ -432,7 +441,8 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       if (!fresh('cross')) return say('cmd.repeated')
       if (listening) return sendSpoken()
       if (finishing || starting || startingWin) return say('cmd.finishing')
-      if (!c.state().draft.trim() && c.state().ask) {
+      // Words that lost their destination are not what a press on a question is for.
+      if ((!c.state().draft.trim() || c.aside) && c.state().ask) {
         const eventId = askInView()
         if (!eventId) {
           padSay('blocked')
@@ -454,6 +464,16 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         }
         if (outcome === 'changed') return say('cmd.questionChanged')
         if (outcome === 'failed') return detail(state)
+      }
+      if (c.justReturned) {
+        padSay('blocked')
+        return say('cmd.draftNew')
+      }
+      if (c.state().draftFor?.lost && !inView()) {
+        // The notice has to be seen before a press can send them elsewhere.
+        padSay('blocked')
+        void showPanel(false)
+        return say('cmd.draftHidden')
       }
       return sendNow(askInView())
     }
@@ -522,8 +542,10 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       if (!inView()) c.mainChats()
       // The words are for what is on screen now: the bot, its chat and the question, if one is in view.
       const aim = askInView()
+      if (c.aside && aim) c.setAside()
       if (c.draftIsForAnother(aim)) {
-        c.showNotice(t(c.ui, 'notice.draftOther', { bot: c.state().draftFor?.bot ?? '' }))
+        if (c.state().draftFor?.lost) c.tellBox()
+        else c.showBoxNotice(t(c.ui, 'notice.draftOther', { bot: c.state().draftFor?.bot ?? '' }))
         padSay('blocked')
         void showPanel(false)
         return say('cmd.draftOther')
@@ -558,7 +580,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         return c.state()
       }
       // A multiple question with options ticked: Triangle confirms them instead of reading again.
-      if (!c.state().draft.trim() && c.canSubmitTicked && askInView() && !finishing && !starting && !startingWin) {
+      if ((!c.state().draft.trim() || c.aside) && c.canSubmitTicked && askInView() && !finishing && !starting && !startingWin) {
         const { outcome, state } = await c.submitTicked()
         padSay(outcome === 'answered' ? 'accepted' : outcome === 'picked' ? 'switched' : 'blocked')
         return state
@@ -576,6 +598,10 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       if (finishing && !listening) {
         padSay('blocked')
         return say('cmd.finishing')
+      }
+      if (!listening && !starting && !c.state().speaking && c.justReturned) {
+        padSay('blocked')
+        return say('cmd.draftNew')
       }
       let what: 'discarded' | 'deleted' | 'stopped' | null = null
       if (listening) {
@@ -877,7 +903,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
           }
           if (overlay && !press.orcaFront && c.currentSettings.overlay !== 'off') {
             const over = overlay
-            if (!inView() && !capturing()) c.mainChats()
+            if (!inView() && !capturing()) onOpen()
             void over
               .open(press.foreground)
               .then(async (result) => {

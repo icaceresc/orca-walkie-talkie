@@ -214,6 +214,7 @@ test('17: a send that fails keeps the words, and Cross sends them again', async 
     assert.equal(s.status, 'error')
     assert.equal(s.draft, 'remind me of the milk')
     down = false
+    await sleep(620) // it just came back: not sent by a press already on its way
     w.tap('cross')
     await settle()
     s = await w.state()
@@ -236,6 +237,7 @@ test('17: words that answer a question and could not be sent stay in the box, fo
     assert.equal(s.status, 'error')
     assert.deepEqual([s.draft, s.draftFor?.answers, s.draftFor?.elsewhere], ['mañana mejor', true, false])
     down = false
+    await sleep(620)
     w.tap('cross')
     await settle()
     assert.equal((await w.state()).ask, null)

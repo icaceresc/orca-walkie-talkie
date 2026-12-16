@@ -14,10 +14,11 @@ export type Aim = {
   ask: { eventId: string; decision: number } | null
   /** The question or the chat is gone: the words stay until the person says what to do with them. */
   lost?: 'question' | 'chat'
-  /** When the person was told (they may send again only after reading it). */
-  toldAt?: number
 }
-export type Words = { text: string; aim: Aim | null }
+/** A send that may have left: sent again under the same id, Orca never delivers it twice. */
+export type Retry = { id: string; text: string }
+/** One message; the same object from its first word until it leaves or is deleted. `retry` goes with any change to it. */
+export type Words = { text: string; aim: Aim | null; retry?: Retry }
 
 export const sameAim = (a: Aim | null, b: Aim | null): boolean =>
   a === b || (!!a && !!b && !a.lost && !b.lost && a.bot === b.bot && (a.chat?.id ?? null) === (b.chat?.id ?? null) && (a.ask?.eventId ?? null) === (b.ask?.eventId ?? null) && (a.ask?.decision ?? 0) === (b.ask?.decision ?? 0))
@@ -25,47 +26,71 @@ export const sameAim = (a: Aim | null, b: Aim | null): boolean =>
 const join = (a: string, b: string) => (a.trim() ? `${a.trimEnd()} ${b.trim()}` : b.trim())
 
 export class Box {
-  text = ''
-  aim: Aim | null = null
+  words: Words = { text: '', aim: null }
   /** Whole messages waiting for the box to be free. */
   waiting: Words[] = []
+
+  get text(): string {
+    return this.words.text
+  }
+
+  get aim(): Aim | null {
+    return this.words.aim
+  }
 
   get empty(): boolean {
     return !this.text.trim()
   }
 
-  /** The person edits the text: the first words fix the destination, an empty box has none. */
+  /** The person edits the text: the first words fix the destination; emptied, that message is deleted. */
   write(text: string, aim: Aim | null): void {
-    if (this.empty || !this.aim) this.aim = aim
-    this.text = text
-    if (this.empty) this.aim = null
+    if (text === this.text) return
+    if (!text.trim()) {
+      this.words = { text, aim: null }
+      return
+    }
+    if (this.empty || !this.words.aim) this.words.aim = aim
+    this.words.text = text
+    delete this.words.retry
+  }
+
+  /** Who the message is for changes: it is another message for Orca. */
+  aimAt(aim: Aim | null): void {
+    this.words.aim = aim
+    delete this.words.retry
   }
 
   /** Adds whole words: to the box if it is free or holds the same message, else behind it. True: they are in the box. */
   place(words: Words, busy = false): boolean {
-    if (!busy && (this.empty || sameAim(this.aim, words.aim))) {
-      if (this.empty) this.aim = words.aim
-      this.text = join(this.text, words.text)
-      return true
+    if (busy || (!this.empty && !sameAim(this.aim, words.aim))) {
+      this.waiting.push(words)
+      return false
     }
-    this.waiting.push(words)
-    return false
+    if (this.empty) this.words = words
+    else {
+      this.words.text = join(this.text, words.text)
+      delete this.words.retry
+    }
+    return true
   }
 
   /** Empties the box and gives what it held. */
   take(): Words {
-    const words = { text: this.text, aim: this.aim }
-    this.text = ''
-    this.aim = null
+    const { words } = this
+    this.words = { text: '', aim: null }
     return words
+  }
+
+  /** What is in the box goes to wait behind the next message. */
+  setAside(): void {
+    if (!this.empty) this.waiting.unshift(this.take())
   }
 
   /** The box is free: the first message that waited comes back to it. */
   next(): boolean {
     const words = this.empty ? this.waiting.shift() : undefined
     if (!words) return false
-    this.text = words.text
-    this.aim = words.aim
+    this.words = words
     return true
   }
 }

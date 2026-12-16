@@ -268,3 +268,25 @@ test('10: a question asked while the last one was being answered shows without w
     }
   })
 })
+
+test('9: Options held on a second chat of a bot, while the first is still watched, asks that one too', async () => {
+  const cli = (args: string[]) =>
+    args[1] === 'chats' ? ok({ chats: [{ id: 'c-home', title: 'Home', lastActivityAt: 5, home: true }, { id: 'c-garden', title: 'Jardín', lastActivityAt: 8 }] }) : args[0] === 'agent' && args[1] === 'show' ? ok({ orcaSessionId: 'x', kind: 'chat', places: [{ kind: 'chat', state: 'working' }] }) : undefined
+  await withWalkie({ cli, sleep: () => sleep(50) }, async (w) => {
+    const hold = async () => {
+      await w.show()
+      w.down('options')
+      await sleep(700)
+      w.up('options')
+      await settle()
+    }
+    await hold()
+    await w.show()
+    w.tap('r2')
+    await settle()
+    assert.equal((await w.state()).chat?.title, 'Jardín')
+    await hold()
+    const targets = w.calls.filter((c) => c[0] === 'agent' && c[1] === 'send').map((c) => c[2])
+    assert.deepEqual(targets, ['orca_session_id:c-home', 'orca_session_id:c-garden'], `the screen says: ${(await w.state()).notice}`)
+  })
+})

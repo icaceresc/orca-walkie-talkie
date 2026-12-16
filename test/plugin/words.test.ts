@@ -31,6 +31,27 @@ const mailbox = () => {
   }
 }
 
+/** Past the second during which a press does not yet mail words whose question or chat is gone. */
+const noticeRead = () => sleep(1_100)
+const asked = (id: string, decisions: unknown[], title = 'Pendiente') => question(id, { title, question: { eventId: id, gist: '', decisions } })
+const choice = (text: string) => ({ question: text, replies: [{ label: 'Sí', recommended: true }, { label: 'No' }] })
+const CHATS_ES = [
+  { id: 'c-home', title: 'Home', lastActivityAt: 5, home: true },
+  { id: 'c-garden', title: 'Jardín', lastActivityAt: 8 }
+]
+/** `orchestration send`: the first one times out (it may have arrived), the rest go through; bodies and ids are kept. */
+const firstTimesOut = () => {
+  const ids: (string | null)[] = []
+  return {
+    ids,
+    cli: (args: string[]) => {
+      if (args[0] !== 'orchestration' || args[1] !== 'send') return undefined
+      ids.push(after(args, '--retry-request'))
+      return ids.length === 1 ? refused('timeout') : ok({ messageId: `msg_${ids.length}` })
+    }
+  }
+}
+
 test('words: the server of the chosen bot blinks out of `bot list`: they never go to another bot', async () => {
   const orion = { name: 'Orion', id: 'b-orion', specialty: 'Design' }
   const nova = { name: 'Nova', id: 'b-nova', specialty: 'Servers', server: { name: 'Studio', on: 'studio' } }
@@ -406,5 +427,335 @@ test('recording: cut by the controller with nothing heard: it does not say the w
     w.connection(false)
     await settle()
     assert.match((await w.state()).notice ?? '', /disconnected.*no words were added/)
+  })
+})
+
+test('answer: words said to one part of a question survive a restart before the other parts are answered', async () => {
+  const items = [asked('q1', [choice('¿Pinto la cerca?'), choice('¿Riego hoy?')])]
+  let storage: Record<string, unknown> = {}
+  await withWalkie({ items, transcript: 'Pintala de verde oliva' }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    await nextPress()
+    w.tap('square')
+    await settle()
+    assert.deepEqual((await w.state()).ask?.decisions[0].picked, ['Pintala de verde oliva'], 'taken as the first part')
+    storage = structuredClone(w.host.data().storage)
+  })
+  await withWalkie({ items, storage }, async (w) => {
+    const s = await w.state()
+    const kept = [s.draft, ...(s.ask?.decisions[0].picked ?? [])].join(' ')
+    assert.match(kept, /verde oliva/, `gone after the restart: box "${s.draft}", first part ${JSON.stringify(s.ask?.decisions[0].picked)}`)
+  })
+})
+
+for (const [name, end, kept] of [
+  ['answer: the question closes while its answer is going out: the words in it do not come back as not sent', ok({ messageId: 'msg_1' }), null],
+  ['answer: the question closes while its answer is going out and Orca does not confirm it: the words come back and it says they may have arrived', refused('timeout'), 'Pintala de verde oliva']
+] as const) {
+  test(name, async () => {
+    const sending = gate()
+    const cli = (args: string[]) => (args[0] === 'orchestration' && args[1] === 'send' ? sending.wait.then(() => end) : undefined)
+    await withWalkie({ cli, items: [asked('q1', [choice('¿Pinto la cerca?'), choice('¿Riego hoy?')])], transcript: 'Pintala de verde oliva' }, async (w) => {
+      await w.show()
+      w.tap('square')
+      await settle()
+      await nextPress()
+      w.tap('square') // the first part
+      await settle()
+      await nextPress()
+      w.tap('cross') // the second one, and the whole answer goes out
+      await settle()
+      assert.equal(w.sent().length, 1, 'on its way')
+      w.world.items = [] // Orca already took it
+      for (const name of ['Atlas', 'Orion']) await w.worker.request('bot.select', { name })
+      await settle()
+      assert.equal((await w.state()).draft, '', 'while it is going out')
+      sending.open()
+      await settle()
+      const s = await w.state()
+      assert.equal(s.draft, kept ?? '')
+      if (kept) assert.match(s.notice ?? '', /pued|may have arrived/i)
+    })
+  })
+}
+
+test('answer: the Cross that answers a new question does not mail the words said to the replaced one', async () => {
+  const bodies: string[] = []
+  const cli = (args: string[], options: RunOptions) => void (args[0] === 'orchestration' && args[1] === 'send' && bodies.push(options.input ?? ''))
+  await withWalkie({ cli: cli as never, items: [question('q1')], transcript: 'No, todavía no borres nada' }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    w.world.items = [asked('q2', [choice('¿Publico la página?')])]
+    await nextPress()
+    w.tap('square') // stop and send: q1 is gone, the words stay and it is said on screen
+    await settle()
+    await noticeRead()
+    await w.show()
+    assert.equal((await w.state()).ask?.eventId, 'q2', 'the new question is the one on screen')
+    assert.ok(w.spoken.some((s) => s.includes('Publico')), 'and it was read aloud')
+    w.tap('cross') // meant for the new question
+    await settle()
+    assert.ok(!bodies.some((b) => b.includes('borres')), 'the old "No, todavía no borres nada" left')
+    assert.deepEqual([bodies.length, after(w.sent()[0], '--chat')], [1, 'chat-item'], 'the press answered the question on screen')
+    assert.match(bodies[0], /Publico la página.*Sí/)
+    const s = await w.state()
+    assert.deepEqual([s.draft, s.draftFor?.lost], ['No, todavía no borres nada', 'question'], 'and the old words are still there')
+    // With no question left, the next press tells again before it may send them.
+    await nextPress()
+    w.tap('cross')
+    await settle()
+    assert.equal(bodies.length, 1)
+  })
+})
+
+test('words: after a restart, the first Cross says again that the question is gone before mailing the words', async () => {
+  let storage: Record<string, unknown> = {}
+  await withWalkie({ items: [question('q1')], transcript: 'Sí, pero solo la primera parte' }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    w.world.items = []
+    await nextPress()
+    w.tap('square')
+    await settle()
+    storage = structuredClone(w.host.data().storage)
+  })
+  await noticeRead()
+  await withWalkie({ storage }, async (w) => {
+    assert.equal((await w.state()).notice, null, 'nothing on screen says anything about these words')
+    w.tap('cross') // the panel is closed
+    await settle()
+    assert.equal(w.sent().length, 0, 'mailed without a word of warning since the restart')
+  })
+})
+
+test('answer: the same answer to the same question asked again is a new message, not a replay', async () => {
+  const send = firstTimesOut()
+  const same = (id: string) => asked(id, [choice('¿Sigo con la siguiente tanda?')])
+  await withWalkie({ items: [same('q1')], cli: send.cli }, async (w) => {
+    await w.show()
+    w.tap('cross') // "Sí": Orca does not say whether it left
+    await settle()
+    const reread = async (items: unknown[]) => {
+      w.world.items = items
+      await w.worker.request('bot.select', { name: 'Orion' })
+      await settle()
+    }
+    await reread([]) // it did arrive: the bot closed the card…
+    await reread([same('q2')]) // …and later asks the same again
+    await sleep(650)
+    await w.show()
+    w.tap('cross')
+    await settle()
+    assert.equal(send.ids.length, 2)
+    assert.notEqual(send.ids[1], send.ids[0], 'sent under the first one’s id: Orca replays it and the bot never gets this "Sí"')
+  })
+})
+
+test('send: a message erased by hand in the box and written again later is a new one', async () => {
+  const send = firstTimesOut()
+  await withWalkie({ cli: send.cli }, async (w) => {
+    await w.worker.request('draft.set', { text: 'Reiniciá el servidor', revision: 1 })
+    w.tap('cross')
+    await settle()
+    assert.equal((await w.state()).draft, 'Reiniciá el servidor')
+    await w.worker.request('draft.set', { text: '', revision: 2 }) // selected and deleted in the panel
+    await w.worker.request('draft.set', { text: 'Reiniciá el servidor', revision: 3 }) // later, on purpose
+    await nextPress()
+    w.tap('cross')
+    await settle()
+    assert.equal(send.ids.length, 2)
+    assert.notEqual(send.ids[1], send.ids[0], 'sent under the deleted one’s id')
+  })
+})
+
+test('words: "Make it for what I see" pressed while recording moves the whole message, not half of it', async () => {
+  const bodies: string[] = []
+  const cli = (args: string[], options: RunOptions) => {
+    if (args[0] !== 'orchestration' || args[1] !== 'send') return undefined
+    bodies.push(`${after(args, '--to')} ${options.input ?? ''}`)
+    return ok({ messageId: `msg_${bodies.length}` })
+  }
+  await withWalkie({ cli, transcript: 'y también las macetas' }, async (w) => {
+    await w.show()
+    await w.worker.request('draft.set', { text: 'Regá el limonero', revision: 1 })
+    w.tap('square') // adds to the message
+    await settle()
+    await w.worker.request('bot.select', { name: 'Atlas' })
+    await w.show()
+    await w.worker.request('draft.here')
+    await nextPress()
+    w.tap('square')
+    await settle()
+    assert.equal(bodies.length, 1)
+    const s = await w.state()
+    assert.ok(bodies[0].startsWith('bot:Atlas') && bodies[0].includes('limonero') && bodies[0].includes('macetas'), `left: ${bodies[0].replace(/\(.*?\)\s+/s, '')}; back in the box: "${s.draft}" for ${s.draftFor?.bot}`)
+  })
+})
+
+test('view: the line over the box names the main chat when another chat of the bot is on screen', async () => {
+  const cli = (args: string[]) => (args[1] === 'chats' ? ok({ chats: CHATS_ES }) : args[0] === 'orchestration' && args[1] === 'send' ? refused('runtime_error') : undefined)
+  await withWalkie({ cli }, async (w) => {
+    await w.show()
+    await w.worker.request('draft.set', { text: 'Regá el limonero', revision: 1 })
+    w.tap('cross')
+    await settle()
+    await w.show()
+    w.tap('r2')
+    await settle()
+    const s = await w.state()
+    assert.deepEqual([s.chat?.title, s.draftFor?.elsewhere], ['Jardín', true])
+    assert.ok(s.draftFor?.chat, 'the header says Jardín and the line only says "Message for Orion"')
+  })
+})
+
+test('words: the notice about lost words does not point at another message that is in the box', async () => {
+  const check = gate()
+  let slow = false
+  const cli = (args: string[]) => (slow && args[0] === 'bot' && args[1] === 'item' ? check.wait.then(() => ok({ items: [] })) : undefined)
+  await withWalkie({ items: [question('q1')], cli, transcript: 'Sí, pero solo la primera parte' }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    await nextPress()
+    w.tap('triangle') // keep the words
+    await settle()
+    slow = true
+    w.tap('cross') // Orca is slow checking the question
+    await settle()
+    w.world.transcript = 'Avisame cuando termines'
+    await nextPress()
+    w.tap('square')
+    await settle()
+    await nextPress()
+    w.tap('square') // "still sending": this one stays in the box
+    await settle()
+    check.open()
+    await settle()
+    const s = await w.state()
+    assert.ok(!/in the box/.test(s.notice ?? '') || s.draft.includes('primera parte'), `notice: "${s.notice}" — box: "${s.draft}"`)
+  })
+})
+
+test('send: erasing the box by hand brings the message that waits behind it', async () => {
+  const sending = gate()
+  const cli = (args: string[]) => (args[0] === 'orchestration' && args[1] === 'send' ? sending.wait.then(() => refused('runtime_error')) : undefined)
+  await withWalkie({ cli }, async (w) => {
+    await w.worker.request('draft.set', { text: 'Regá el limonero', revision: 1 })
+    w.tap('cross')
+    await settle()
+    await w.worker.request('draft.set', { text: 'Otra cosa', revision: 2 })
+    sending.open()
+    await settle()
+    assert.equal((await w.state()).draftsWaiting, 1)
+    await w.worker.request('draft.set', { text: '', revision: 3 })
+    await settle()
+    const s = await w.state()
+    assert.equal(s.draft, 'Regá el limonero', `empty box with "${s.draftsWaiting} more not sent"`)
+  })
+})
+
+test('words: a question on screen and Square: the answer is said, and the words that lost theirs wait and come back', async () => {
+  await withWalkie({ items: [question('q1')], transcript: 'Vieja' }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    w.world.items = [question('q2')]
+    await nextPress()
+    w.tap('square')
+    await settle()
+    await sleep(650)
+    await w.show()
+    w.world.transcript = 'Nueva'
+    w.tap('square')
+    await nextPress()
+    w.tap('square')
+    await settle()
+    assert.deepEqual(w.sent().map((c) => after(c, '--chat')), ['chat-item'])
+    const s = await w.state()
+    assert.deepEqual([s.draft, s.draftFor?.lost], ['Vieja', 'question'])
+  })
+})
+
+test('words: switching bot and back takes the permission away: the next Cross tells again', async () => {
+  await withWalkie({ items: [question('q1')], transcript: 'Vieja' }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    w.world.items = []
+    await nextPress()
+    w.tap('square')
+    await settle()
+    w.tap('r1')
+    await nextPress()
+    w.tap('l1')
+    await noticeRead()
+    await w.show()
+    w.tap('cross')
+    await settle()
+    assert.equal(w.sent().length, 0)
+    await noticeRead()
+    await w.show()
+    w.tap('cross')
+    await settle()
+    assert.equal(w.sent().length, 1)
+  })
+})
+
+for (const button of ['cross', 'circle'] as const) {
+  test(`send: a double ${button} does not act on the message that just came back behind the first one`, async () => {
+    const storage = { selected: 'Orion', draft: 'Uno', draftFor: { box: { text: 'Uno', aim: { bot: 'Orion', chat: null, ask: null } }, waiting: [{ text: 'Dos', aim: { bot: 'Atlas', chat: null, ask: null } }], out: null } }
+    await withWalkie({ storage }, async (w) => {
+      await w.show()
+      w.tap(button)
+      await nextPress()
+      w.tap(button)
+      await settle()
+      assert.equal((await w.state()).draft, 'Dos')
+      assert.equal(w.sent().length, button === 'cross' ? 1 : 0)
+      await sleep(350)
+      w.tap(button)
+      await settle()
+      assert.equal((await w.state()).draft, '')
+    })
+  })
+}
+
+test('send: killed in the middle of a send, it says the message may have arrived and sends it under the same id', async () => {
+  const ids: (string | null)[] = []
+  let storage: Record<string, unknown> = {}
+  const cli = (hang: boolean) => (args: string[]) => {
+    if (args[0] !== 'orchestration' || args[1] !== 'send') return undefined
+    ids.push(after(args, '--retry-request'))
+    return hang ? new Promise<RunResult>(() => {}) : undefined
+  }
+  await withWalkie({ cli: cli(true) }, async (w) => {
+    await w.worker.request('draft.set', { text: 'Regá el limonero', revision: 1 })
+    w.tap('cross')
+    await settle()
+    storage = structuredClone(w.host.data().storage)
+  })
+  await withWalkie({ cli: cli(false), storage }, async (w) => {
+    await w.show()
+    const s = await w.state()
+    assert.equal(s.draft, 'Regá el limonero')
+    assert.match(s.notice ?? '', /may have arrived/)
+    w.tap('cross')
+    await settle()
+    assert.equal(ids.length, 2)
+    assert.equal(ids[0], ids[1])
+  })
+})
+
+test('send: typed over a message that had just come back, without having seen it, it keeps both', async () => {
+  const storage = { selected: 'Orion', draft: 'Uno', draftFor: { box: { text: 'Uno', aim: { bot: 'Orion', chat: null, ask: null } }, waiting: [{ text: 'Dos', aim: { bot: 'Orion', chat: null, ask: null } }], out: null } }
+  await withWalkie({ storage }, async (w) => {
+    await w.worker.request('draft.set', { text: '', revision: 5 })
+    await w.worker.request('draft.set', { text: 'T', revision: 6 })
+    const s = await w.state()
+    assert.deepEqual([s.draft, s.draftsWaiting], ['T', 1])
   })
 })

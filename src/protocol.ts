@@ -14,8 +14,8 @@ declare module 'orca' {
     /** The panel tells Orca's UI language (BCP-47), which picks the interface text unless a language is forced. */
     'ui.locale': { input: { locale: string }; output: WalkieState }
     'bots.refresh': { output: WalkieState }
-    /** The panel's box after every edit, with the panel's edit counter. */
-    'draft.set': { input: { text: string; revision: number }; output: { ok: true } }
+    /** The panel's box after every edit, with the panel's edit counter. `unseen`: typed before the panel showed the message that had just come to the box. */
+    'draft.set': { input: { text: string; revision: number; unseen?: boolean }; output: { ok: true } }
     /** The draft is for the bot, chat and question on screen now (the person said so). */
     'draft.here': { output: WalkieState }
     /** Sends the panel's box text at its revision to whom it is for. */

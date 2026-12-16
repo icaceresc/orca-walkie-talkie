@@ -77,6 +77,8 @@ export type GuideInput = {
   phase: Phase
   /** Words are in the box. */
   hasText: boolean
+  /** They lost their destination and a question is on screen: the buttons are the question's, Circle deletes them. */
+  aside?: boolean
   /** The selected bot has an answer to read again. */
   hasAnswer: boolean
   /** Only the main part of that answer was read: Triangle goes on with the rest. */
@@ -98,7 +100,8 @@ export type GuideInput = {
  * toggle (one tap starts, the next tap sends), never a hold or a double tap.
  */
 export function guideFor(i: GuideInput, lang: Lang): Guide {
-  const guide = phaseGuide(i, lang)
+  const guide = phaseGuide(i.aside ? { ...i, hasText: false } : i, lang)
+  if (i.aside && i.hasText && !guide.cancel && !['loading', 'transcribing', 'sending'].includes(i.phase)) guide.cancel = t(lang, 'verb.delete')
   const silence = t(lang, 'verb.silence')
   // Another bot's answer is being read while this phase has nothing of its own for Triangle and Circle.
   if (i.speaking && i.phase !== 'listening' && !['loading', 'transcribing', 'sending'].includes(i.phase)) {
@@ -145,6 +148,7 @@ function phaseGuide(i: GuideInput, lang: Lang): Guide {
 
 /** One short line under the status: the two actions that matter most in this phase. */
 export function hintFor(i: GuideInput, lang: Lang): string {
+  if (i.aside) i = { ...i, hasText: false }
   switch (i.phase) {
     case 'listening':
       return t(lang, 'hint.listening')

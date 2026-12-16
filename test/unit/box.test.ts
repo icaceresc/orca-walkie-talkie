@@ -134,7 +134,7 @@ test('words said to one decision of a question that closes before the rest is an
 })
 
 test('the line over the box appears only when the words are not for what is on screen', () => {
-  const view = { bot: 'Orion', server: null, chat: null, answers: false, elsewhere: false, lost: null }
+  const view = { bot: 'Orion', server: null, chat: null, answers: false, elsewhere: false, lost: null, aside: false }
   assert.equal(draftForLine(null, 0, 'en'), null)
   assert.equal(draftForLine(view, 0, 'en'), null)
   assert.equal(draftForLine({ ...view, elsewhere: true, server: 'Studio', chat: 'Garden' }, 0, 'en'), 'Message for Orion · Studio · Garden')
