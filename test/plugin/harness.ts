@@ -65,6 +65,8 @@ async function mountWalkie(options: Options = {}) {
   let onRelease: (b: PadButton) => void = () => {}
   let onConnection: (connected: boolean) => void = () => {}
   let onKey: (p: HotkeyPress) => void = () => {}
+  let onLoading: (loading: boolean) => void = () => {}
+  let onMic: (mic: string) => void = () => {}
   let onLost: (lost: SttLost) => void = () => {}
   const held: { fn: () => void; ms: number }[] = []
 
@@ -103,8 +105,8 @@ async function mountWalkie(options: Options = {}) {
     },
     onLevel() {},
     onPartial() {},
-    onLoading() {},
-    onMic() {},
+    onLoading: (l: (loading: boolean) => void) => void (onLoading = l),
+    onMic: (l: (mic: string) => void) => void (onMic = l),
     onLost: (l: (lost: SttLost) => void) => void (onLost = l),
     dispose() {}
   }
@@ -163,6 +165,10 @@ async function mountWalkie(options: Options = {}) {
     },
     key: (action: HotkeyPress['action'], where: 'front' | 'behind' = 'front') => onKey({ action, ...(where === 'front' ? FRONT : BEHIND) }),
     connection: (connected: boolean) => onConnection(connected),
+    /** The transcriber starts (true) or ends loading its model. */
+    loading: (loading: boolean) => onLoading(loading),
+    /** The transcriber says which microphone Windows gives it. */
+    micName: (mic: string) => onMic(mic),
     sttLost: (lost: SttLost) => onLost(lost),
     fireTimers: (ms: number) => {
       const due = held.filter((t) => t.ms === ms)

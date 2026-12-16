@@ -6,6 +6,7 @@ No microphone is opened and no model is loaded.
 """
 import pathlib
 import sys
+import threading
 import time
 import types
 import unittest
@@ -119,6 +120,26 @@ class ServerTest(unittest.TestCase):
         FakeStream.last.push(121)
         self.assertTrue(until(lambda: FakeStream.last.closed))
         self.assertEqual(self.named("error"), [])
+
+    def test_what_is_said_while_the_model_loads_is_not_lost(self):
+        self.server.model = None
+        self.server.start({"language": "es"})
+        FakeStream.last.push(2)
+        stopping = threading.Thread(target=self.server.stop)
+        stopping.start()
+        time.sleep(0.2)
+        self.assertEqual(self.named("text"), [])
+        self.server.model = FakeModel()
+        stopping.join(2)
+        self.assertEqual(self.named("text")[0]["text"], "2 seconds")
+
+    def test_a_model_that_does_not_load_ends_the_wait(self):
+        self.server.model = None
+        self.server.start({"language": "es"})
+        FakeStream.last.push(2)
+        self.server.load_error = "no model"
+        self.server.stop()
+        self.assertIn("no model", self.named("error")[0]["message"])
 
 
 if __name__ == "__main__":

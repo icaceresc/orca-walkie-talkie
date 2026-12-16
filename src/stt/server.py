@@ -7,7 +7,7 @@ unusable). Nothing leaves the PC. Anything printed by libraries goes to stderr.
 
 Commands: {"cmd":"start","language":"auto|es|en","hotwords":"names"}, {"cmd":"stop"},
 {"cmd":"cancel"}, {"cmd":"quit"}, {"cmd":"transcribe","path":"file.wav"} (tests).
-Events: ready, started, level, partial, text, error.
+Events: up (commands are taken, the model still loads), ready, started, level, partial, text, error.
 """
 from __future__ import annotations
 
@@ -186,13 +186,28 @@ def trim_tail(audio, frame_ms: int = 20, pad_s: float = 0.35):
 class Server:
     def __init__(self) -> None:
         self.model = None
-        self.device = "?"
+        self.load_error = None
         self.recorder = Recorder()
         self.recording = False
         self.language = "auto"
         self.hotwords = None
         self.model_lock = threading.Lock()
         self.session = 0
+
+    def load(self) -> None:
+        try:
+            self.model, device, compute = load_model()
+        except Exception as error:  # noqa: BLE001
+            self.load_error = str(error)
+            emit(event="error", message=f"could not load the model: {error}", fatal=True)
+            return
+        emit(event="ready", model=MODEL, device=device, compute=compute)
+
+    def wait_model(self) -> None:
+        while self.model is None:
+            if self.load_error:
+                raise RuntimeError(f"could not load the model: {self.load_error}")
+            time.sleep(0.05)
 
     # -- transcription -------------------------------------------------------------------
 
@@ -215,6 +230,7 @@ class Server:
         audio = trim_tail(audio)
         if len(audio) < RATE * 0.35:
             return "", self.language if self.language in LANGS else "es"
+        self.wait_model()
         with self.model_lock:
             language = self.pick_language(audio, self.language)
             segments, _ = self.model.transcribe(
@@ -266,7 +282,7 @@ class Server:
                 self.recorder.close()
                 emit(event="error", code="mic-lost", mic=self.recorder.mic, message="the microphone stopped giving sound")
                 break
-            if time.monotonic() - last_partial >= PARTIAL_EVERY and len(audio) > RATE * 1.2:
+            if self.model is not None and time.monotonic() - last_partial >= PARTIAL_EVERY and len(audio) > RATE * 1.2:
                 last_partial = time.monotonic()
                 if self.model_lock.acquire(blocking=False):
                     self.model_lock.release()
@@ -321,12 +337,17 @@ class Server:
 
 def main() -> None:
     server = Server()
+    # Loaded here, not while recording: an import would hold the microphone's thread.
+    import numpy  # noqa: F401
+
     try:
-        server.model, server.device, compute = load_model()
+        mic = default_mic()
     except Exception as error:  # noqa: BLE001
-        emit(event="error", message=f"could not load the model: {error}", fatal=True)
-        return
-    emit(event="ready", model=MODEL, device=server.device, compute=compute)
+        print(f"microphones unavailable: {error}", file=sys.stderr)
+        mic = ""
+    # It records from now on; what is said while the model loads is transcribed when it is ready.
+    emit(event="up", mic=mic)
+    threading.Thread(target=server.load, daemon=True).start()
     for line in sys.stdin:
         line = line.strip()
         if not line:

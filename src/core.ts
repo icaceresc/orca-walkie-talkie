@@ -7,7 +7,7 @@
  */
 import { botKey, type AgentPlace, type Ask, type Bot, type Chat } from './bots.ts'
 import { Mailbox, sleep, type MailboxCli, type StorePort, type StoredAnswer, type Timer } from './mailbox.ts'
-import { detectLang, speakable, subjectOf, type Lang } from './text.ts'
+import { detectLang, leadOf, speakable, subjectOf, type Lang } from './text.ts'
 import { edgeVoice, isVoice, sampleFor, VOICES, voiceFor, type VoiceOption } from './voices.ts'
 import { resolveLang, t, type LanguageSetting } from '../panel/i18n.ts'
 
@@ -96,6 +96,16 @@ export type WalkieState = {
   voiceOptions: readonly VoiceOption[]
   /** Bots with an answer still pending. */
   waitingFor: string[]
+  /** When the question the selected bot still has to answer was sent; null: none. */
+  waitingSince: number | null
+  /** What Orca says the agent of that bot is doing (`working`, `done`…); null: not asked yet. */
+  agent: string | null
+  /** Triangle goes on with the rest of the selected bot's answer (only its main part was read). */
+  more: boolean
+  /** The speaking rate, in percent over normal (0, 25, 50, 100). */
+  rate: number
+  /** The microphone Talk records from; empty until the transcriber says it. */
+  mic: string
   /** Something is being read aloud (any bot, or a bot name): Stop applies. */
   speaking: boolean
   autoRead: boolean
@@ -211,6 +221,8 @@ export const ASK_POLL_MS = 20_000
 const BOTS_RETRY_MS = 15_000
 /** After an answer the questions are read again at once and once more after this (a new one may follow). */
 export const ASK_AGAIN_MS = 2_000
+/** The speeds the panel offers, in percent over normal: 1, 1.25, 1.5 and 2 times. */
+export const RATES = [0, 25, 50, 100] as const
 /** The chats of a bot are read again when they are older than this. */
 const CHATS_FRESH_MS = 30_000
 /** How long an interrupted agent gets to show it stopped, and how often it is asked. */
@@ -244,8 +256,8 @@ function askLine(bot: string, ask: Ask, lang: Lang): string {
 }
 
 const HINT: Record<Lang, string> = {
-  es: '(Dictado por voz por tu dueño con Walkie Talkie for Orca; tu respuesta se leerá en voz alta, así que mejor corta y en texto simple, sin tablas ni código.)',
-  en: '(Dictated by voice by your owner through Walkie Talkie for Orca; your answer will be read aloud, so a short, plain answer without tables or code is best.)'
+  es: '(Dictado por voz por tu dueño con Walkie Talkie for Orca; tu respuesta se leerá en voz alta, así que mejor corta y en texto simple, sin tablas ni código, con lo principal en las primeras tres frases.)',
+  en: '(Dictated by voice by your owner through Walkie Talkie for Orca; your answer will be read aloud, so a short, plain answer without tables or code is best, with the main point in the first three sentences.)'
 }
 
 export class WalkieCore {
@@ -272,6 +284,11 @@ export class WalkieCore {
   /** The chat picked for each bot; absent: its main one. Never saved: opening starts on the main chat. */
   private chatPick: Record<string, { id: string; title: string }> = {}
   private chatStepping = false
+  /** The part of each bot's answer that was not read yet (Triangle goes on with it). */
+  private rest: Record<string, { text: string; lang: Lang }> = {}
+  private mic = ''
+  /** What Orca last said of the agent of a bot whose answer is awaited. */
+  private agents: Record<string, string | null> = {}
   /** Each bot's chosen voice (id), by bot key; a bot not here has its starting voice. */
   private voices: Record<string, string> = {}
   /** The open questions of each bot to its owner, as last read from Orca; the first is the one shown. */
@@ -437,9 +454,27 @@ export class WalkieCore {
         await this.refreshAsk(others[(this.pollCursor + i) % others.length])
       }
       this.pollCursor = others.length ? (this.pollCursor + OTHER_ASKS_PER_POLL) % others.length : 0
+      await this.lookAtAgent()
       if (++this.polls % BOTS_EVERY_POLLS === 0 && !this.disposed) await this.refreshBots().catch(() => {})
     } finally {
       if (!this.disposed) this.pollTimer = this.setTimer(() => void this.pollAsks(), ASK_POLL_MS)
+    }
+  }
+
+  /** A slow answer: whether the bot is still at it, as Orca tells. */
+  private async lookAtAgent(): Promise<void> {
+    const bot = this.selected
+    const chat = bot ? this.mailbox.waitingChat(bot) : undefined
+    if (!bot || chat === undefined || !this.deps.cli.agentPlace || this.disposed) return
+    const [who, ...server] = this.where(bot)
+    try {
+      const chatId = chat ?? (await this.deps.cli.listChats(who, ...server)).find((c) => c.home && !c.closed)?.id
+      const state = chatId ? (await this.deps.cli.agentPlace(chatId, ...server)).state : null
+      if (this.mailbox.waitingSince(bot) === null) return
+      this.agents[bot] = state
+      this.changed()
+    } catch (error) {
+      this.log(`agent of ${bot} unavailable: ${(error as Error).message}`)
     }
   }
 
@@ -541,6 +576,11 @@ export class WalkieCore {
       ask: bot ? this.askView(bot) : null,
       voiceOptions: VOICES,
       waitingFor: this.mailbox.pendingBots(),
+      waitingSince: bot ? this.mailbox.waitingSince(bot) : null,
+      agent: (bot && this.agents[bot]) ?? null,
+      more: !!bot && !!this.rest[bot],
+      rate: this.settings.rate,
+      mic: this.mic,
       speaking: this.speakingAny || this.deps.voice.speaking,
       autoRead: this.settings.autoRead,
       notice: this.notice,
@@ -781,6 +821,7 @@ export class WalkieCore {
         this.draft = ''
         this.save('draft', '')
       }
+      delete this.agents[bot]
       this.log(`sent to ${bot}`)
       return { outcome: 'sent', state: this.changed() }
     } catch (error) {
@@ -820,6 +861,8 @@ export class WalkieCore {
 
   private onAnswer(bot: string, answer: StoredAnswer): void {
     delete this.errors[bot]
+    delete this.agents[bot]
+    delete this.rest[bot]
     this.log(`answer from ${bot} (${answer.messageId}, ${answer.text.length} chars)`)
     this.changed()
     for (const listener of [...this.arrivals]) listener(bot)
@@ -832,7 +875,8 @@ export class WalkieCore {
 
   /**
    * Reads an answer: `text` (the one that just arrived) or, for Listen, the bot's last answer.
-   * `named` starts with the bot's name (an answer from another bot).
+   * `named` starts with the bot's name (an answer from another bot). A long one is read in its main
+   * part; the rest waits for Triangle.
    */
   read(bot: string, named = false, text?: string): Promise<unknown> {
     if (this.dictating && text !== undefined) {
@@ -844,7 +888,10 @@ export class WalkieCore {
     if (!full) return Promise.resolve()
     // A text with no clear language is read in the interface language (the owner's).
     const lang = detectLang(full, this.ui)
-    const spoken = speakable(full, lang)
+    const { lead, rest } = leadOf(speakable(full, lang))
+    if (rest) this.rest[bot] = { text: rest, lang }
+    else delete this.rest[bot]
+    const spoken = rest ? `${lead} ${t(lang, 'say.more')}` : lead
     return this.say(named ? `${this.nameOf(bot)}: ${spoken}` : spoken, lang, bot)
   }
 
@@ -891,6 +938,12 @@ export class WalkieCore {
     if (this.deps.voice.speaking || this.speakingAny) return this.stop()
     const bot = this.selected
     if (!bot) return this.changed()
+    const rest = this.rest[bot]
+    if (rest) {
+      delete this.rest[bot]
+      void this.say(rest.text, rest.lang, bot)
+      return this.changed()
+    }
     if (!this.mailbox.answers[bot]) {
       // In the language of the bot (a Spanish bot is not answered in English).
       const lang = detectLang(this.find(bot)?.specialty ?? '', this.ui)
@@ -927,6 +980,7 @@ export class WalkieCore {
    */
   beginDictation(): void {
     this.dictating = true
+    this.mailbox.expectSend(true)
     this.deferred = []
     this.deferredAnswers = []
     this.stop()
@@ -936,6 +990,7 @@ export class WalkieCore {
   endDictation(): void {
     if (!this.dictating) return
     this.dictating = false
+    this.mailbox.expectSend(false)
     const waiting = this.deferred
     const answers = this.deferredAnswers
     this.deferred = []
@@ -954,6 +1009,8 @@ export class WalkieCore {
   stop(): WalkieState {
     this.speechGen++
     this.deps.voice.stop()
+    // A reading that was cut starts over, it does not go on with the rest.
+    if (this.speakingBot) delete this.rest[this.speakingBot]
     this.speakingBot = null
     this.speakingAny = false
     return this.changed()
@@ -962,6 +1019,20 @@ export class WalkieCore {
   async setAutoRead(value: boolean): Promise<WalkieState> {
     this.settings.autoRead = value
     await this.deps.settings.set('autoRead', value).catch((error) => this.log(`autoRead: ${(error as Error).message}`))
+    return this.changed()
+  }
+
+  /** The speaking rate, one of RATES; used from the next reading on. */
+  async setRate(value: number): Promise<WalkieState> {
+    if (!RATES.some((r) => r === value)) return this.changed()
+    this.settings.rate = value
+    await this.deps.settings.set('rate', value).catch((error) => this.log(`rate: ${(error as Error).message}`))
+    return this.changed()
+  }
+
+  /** The microphone the transcriber uses, for the screen. */
+  setMic(name: string): WalkieState {
+    if (name) this.mic = name
     return this.changed()
   }
 

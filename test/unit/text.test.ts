@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { chunk, collapseRepeats, detectLang, speakable, subjectOf } from '../../src/text.ts'
+import { chunk, collapseRepeats, detectLang, speakable, subjectOf, leadOf } from '../../src/text.ts'
 
 const liveBody = (name: string): string =>
   JSON.parse(JSON.parse(readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), 'utf8')).stdout).result.messages[0].body
@@ -103,4 +103,18 @@ test('collapseRepeats: speech with natural repetition is left alone', () => {
     'Hola Orion, ¿cómo va el avatar?',
     ''
   ]) assert.equal(collapseRepeats(said), said)
+})
+
+test('leadOf: three sentences first, the rest after; short answers stay whole', () => {
+  const body = 'El plan está listo. Cuesta 1.250 pesos. Empieza el lunes. Después hay que revisar los papeles del contrato con calma, y avisarle al taller que mande a alguien. También falta pintar la puerta del fondo y cambiar dos lámparas.'
+  const { lead, rest } = leadOf(body)
+  assert.equal(lead, 'El plan está listo. Cuesta 1.250 pesos. Empieza el lunes.')
+  assert.equal(`${lead} ${rest}`, body)
+  // A tail too short to be worth a press is read with the rest.
+  assert.equal(leadOf('Una. Dos. Tres. Cuatro.').rest, '')
+  // A wall of text without stops is cut at a comma or a space, never mid-word.
+  const wall = Array.from({ length: 200 }, (_, i) => `palabra${i}`).join(' ')
+  const cut = leadOf(wall)
+  assert.ok(cut.lead.length <= 450)
+  assert.equal(`${cut.lead} ${cut.rest}`, wall)
 })

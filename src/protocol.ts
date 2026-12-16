@@ -49,6 +49,8 @@ declare module 'orca' {
     'chat.step': { input: { delta: number }; output: WalkieState }
     'bot.select': { input: { name: string }; output: WalkieState }
     'autoRead.set': { input: { value: boolean }; output: WalkieState }
+    /** The speaking rate, one of 0, 25, 50 and 100 percent over normal. */
+    'rate.set': { input: { rate: number }; output: WalkieState }
     'notice.dismiss': { output: WalkieState }
     /** The overlay's own Esc and button: closes it and gives focus back to the app it opened over. */
     'overlay.close': { output: { ok: true } }

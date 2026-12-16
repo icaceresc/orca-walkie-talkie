@@ -159,6 +159,7 @@ export class Mailbox {
   /** Bots with a `--chat new` send under way (no messageId yet). */
   private readonly newChatSends = new Set<string>()
   private inflight = 0
+  private expecting = false
   /** Sends under way (from the CLI call to the journaled receipt); dispose drains them. */
   private readonly asks = new Set<Promise<unknown>>()
   /** A consuming check's batch: already marked handled by Orca, not yet journaled. Never dropped. */
@@ -200,6 +201,33 @@ export class Mailbox {
 
   pendingBots(): string[] {
     return [...new Set(Object.values(this.j.pending).map((p) => p.bot))]
+  }
+
+  /** When the oldest question `bot` still has to answer was sent; null: none. */
+  waitingSince(bot: string): number | null {
+    const mine = Object.values(this.j.pending).filter((p) => p.bot === bot).map((p) => p.at)
+    return mine.length ? Math.min(...mine) : null
+  }
+
+  /** The chat the last question to `bot` went to; null: its main one (or a new one), undefined: nothing pending. */
+  waitingChat(bot: string): string | null | undefined {
+    return Object.values(this.j.pending).filter((p) => p.bot === bot).at(-1)?.chatId
+  }
+
+  /**
+   * A message is being said: the mailbox opens now, so the send does not wait for it, and stays
+   * open until `expectSend(false)`. One that cannot open is tried again, and reported, by the send.
+   */
+  expectSend(on: boolean): void {
+    if (on === this.expecting) return
+    this.expecting = on
+    if (!on) return this.scheduleClose()
+    this.closeTimer?.cancel()
+    this.closeTimer = null
+    void this.ready
+      .then(() => (this.loaded && !this.stopping && this.expecting ? this.lock(() => this.open()) : undefined))
+      .catch((error) => this.log(`mailbox not opened ahead: ${(error as Error).message}`))
+      .finally(() => this.scheduleClose())
   }
 
   /** A question to a new dedicated chat of `bot` has not been answered yet (its chat is unknown). */
@@ -359,11 +387,11 @@ export class Mailbox {
   private scheduleClose(): void {
     this.closeTimer?.cancel()
     this.closeTimer = null
-    if (this.stopping || this.inflight || Object.keys(this.j.pending).length || !this.j.handle) return
+    if (this.stopping || this.expecting || this.inflight || Object.keys(this.j.pending).length || !this.j.handle) return
     const handle = this.j.handle
     this.closeTimer = this.setTimer(() => {
       this.closeTimer = null
-      if (this.stopping || this.inflight || Object.keys(this.j.pending).length) return
+      if (this.stopping || this.expecting || this.inflight || Object.keys(this.j.pending).length) return
       void this.lock(() => this.retire(handle))
     }, MAILBOX_GRACE_MS)
   }

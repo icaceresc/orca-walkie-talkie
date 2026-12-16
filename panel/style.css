@@ -1923,3 +1923,16 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
   white-space: nowrap;
 }
 .chat-row .ask-step { width: auto; padding: 0 4px; flex: none; }
+
+.mic { margin: 6px 0 0; text-align: center; }
+.speed {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--fg-soft);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.speed:hover { background: rgba(255, 255, 255, 0.14); }

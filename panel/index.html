@@ -95,6 +95,7 @@
       <section class="compose" aria-label="Message" data-i18n-aria="panel.message">
         <label for="draft" class="visually-hidden" data-i18n="panel.messageFor">Message for the bot</label>
         <textarea id="draft" rows="2" placeholder="□ Talk: what you say appears here" data-i18n-placeholder="panel.placeholder" spellcheck="true"></textarea>
+        <p id="mic" class="mic muted small" hidden></p>
       </section>
 
       <p id="notice" class="notice" hidden>
@@ -155,6 +156,7 @@
           </span>
           <span data-i18n="panel.hintClose">close</span>
         </span>
+        <button id="speed" class="speed" type="button" title="Reading speed" data-i18n-title="panel.speed" data-i18n-aria="panel.speed">1×</button>
         <label class="toggle"><input id="autoread" type="checkbox" /><span data-i18n="panel.autoRead">read aloud</span></label>
       </footer>
     </main>

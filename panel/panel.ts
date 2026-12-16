@@ -50,6 +50,8 @@ const prevMedal = $('prev-medal')
 const nextMedal = $('next-medal')
 const talkLabel = $('talk-label')
 const voiceSelect = $<HTMLSelectElement>('voice')
+const micEl = $('mic')
+const speed = $<HTMLButtonElement>('speed')
 const chatRow = $('chat')
 const chatTitle = $('chat-title')
 const askBox = $('ask')
@@ -132,6 +134,8 @@ function updateGuide(): void {
     phase,
     hasText: Boolean(box.value.trim()),
     hasAnswer: Boolean(state?.answer),
+    hasMore: Boolean(state?.more),
+    canRetry: Boolean(state?.ask?.decisions.every((d) => d.picked)),
     speaking: Boolean(state?.speaking),
     canAccept: Boolean(state?.ask?.canAccept),
     askMulti: Boolean(state?.ask?.decisions[state.ask.current]?.multi),
@@ -226,6 +230,9 @@ function render(next: WalkieState): void {
   document.documentElement.style.setProperty('--hue', String(bot ? hueOf(bot.key) : 220))
   renderVoice(next, bot?.key ?? null)
   renderAsk(next, bot?.name ?? null)
+  micEl.hidden = !next.mic
+  micEl.textContent = t(lang, 'panel.mic', { mic: next.mic })
+  speed.textContent = `${1 + next.rate / 100}×`
   chatRow.hidden = !next.chat
   if (next.chat) {
     chatTitle.textContent = `${next.chat.title}${next.chat.total > 1 ? ` · ${next.chat.index + 1}/${next.chat.total}` : ''}`
@@ -432,7 +439,7 @@ function renderAsk(s: WalkieState, bot: string | null): void {
 /** The status line: a local hint, else what the bot is doing. */
 function showStatus(): void {
   const s = state
-  const line = hint ?? phaseHint ?? (s ? statusLine(s, listening, lang) : '')
+  const line = hint ?? (listening && enginePhase === 'loading' ? t(lang, 'panel.loadingListening') : phaseHint) ?? (s ? statusLine(s, listening, lang) : '')
   statusEl.textContent = line
   statusEl.title = line
   const busy = !hint && !phaseHint && !!s && (s.status === 'sending' || s.status === 'waiting')
@@ -656,6 +663,8 @@ buttons.cancel.addEventListener('click', () => void run('cancel'))
 voiceSelect.addEventListener('change', () => {
   if (state?.selected) void call('voice.set', { bot: state.selected, voice: voiceSelect.value })
 })
+const SPEEDS = [0, 25, 50, 100]
+speed.addEventListener('click', () => void call('rate.set', { rate: SPEEDS.find((r) => r > (state?.rate ?? 0)) ?? SPEEDS[0] }))
 autoRead.addEventListener('change', () => void call('autoRead.set', { value: autoRead.checked }))
 $('notice-close').addEventListener('click', () => void call('notice.dismiss'))
 
@@ -704,6 +713,11 @@ orca.plugin.on('focus', (payload) => {
     takeFocus(f.at)
   }
 })
+
+// The time a slow answer takes goes on counting between two states.
+setInterval(() => {
+  if (state?.status === 'waiting') showStatus()
+}, 5_000)
 
 const VISIBLE_PING_MS = 2_000
 // Tell the worker whether the panel can be seen: the D-pad only moves on a question then.

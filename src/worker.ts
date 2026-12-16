@@ -234,6 +234,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     })
     panels.handle('bot.select', ({ name }) => c.select(String(name), true))
     panels.handle('autoRead.set', ({ value }) => c.setAutoRead(value === true))
+    panels.handle('rate.set', ({ rate }) => c.setRate(Number(rate)))
     panels.handle('notice.dismiss', () => c.dismissNotice())
     /** Closes the overlay (its Esc and its button); what the capture was doing is kept as a text, like the open/close key. */
     panels.handle('overlay.close', async () => {
@@ -313,7 +314,14 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     stt?.onPartial((text) => {
       if (listening && mode === 'local') panels.post('partial', { text })
     })
-    stt?.onLoading((loading) => postPhase(loading ? 'loading' : 'idle'))
+    /** The model is loading: it records meanwhile, and the words come when it is ready. */
+    let engineLoading = false
+    stt?.onLoading((loading) => {
+      engineLoading = loading
+      postPhase(loading ? 'loading' : finishing && mode === 'local' && enginePhase === 'loading' ? 'transcribing' : 'idle')
+      if (!loading && listening && mode === 'local') pad?.feedback('listening', padOutputs)
+    })
+    stt?.onMic?.((name) => void c.setMic(name))
     const pause = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
     const startTimer = deps.setTimer ?? ((fn: () => void, ms: number) => {
       const timer = setTimeout(fn, ms)
@@ -357,7 +365,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     const endCapture = async (why?: string): Promise<boolean> => {
       setListening(false)
       if (mode === 'local' && stt) {
-        postPhase('transcribing')
+        postPhase(engineLoading ? 'loading' : 'transcribing')
         padSay('transcribing')
         let outcome: 'text' | 'empty' | 'failed' = 'failed'
         try {
@@ -474,6 +482,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
           return say('cmd.cancelledEarly')
         }
         mic = started.mic
+        c.setMic(mic)
         setListening(true)
         orca.log(`talk: recording from ${mic}`)
         return say('cmd.listeningLocal')
@@ -543,7 +552,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     panels.handle('listen', () => (fresh('listen') ? listenOrKeep() : c.state()))
     /**
      * Cancel (Circle): while Talk captures, ends the capture and throws the audio away (Windows
-     * voice typing: also what it typed); else clears an unsent draft; else stops what is read aloud.
+     * voice typing: also what it typed); else stops what is read aloud; else clears an unsent draft.
      */
     const cancel = async (): Promise<string> => {
       if (!fresh('cancel')) return say('cmd.repeated')
@@ -564,11 +573,12 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       } else if (starting) {
         abortStart = 'cancelled'
         what = 'discarded'
-      } else if (c.clearDraft()) {
-        what = 'deleted'
       } else if (c.state().speaking) {
+        // The voice first: the unsent words stay for the next press.
         c.stop()
         what = 'stopped'
+      } else if (c.clearDraft()) {
+        what = 'deleted'
       }
       endIfIdle()
       if (!what) {
@@ -752,7 +762,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
         sending: c.isSending,
         waitingFor: state.waitingFor.length
       })
-      if (kind) pad.feedback(kind, padOutputs)
+      if (kind) pad.feedback(kind === 'listening' && engineLoading && mode === 'local' ? 'loading' : kind, padOutputs)
     }
     c.onChange(() => padSync())
     // An answer of any bot is "ready" (told after the state change, which may have said idle).
