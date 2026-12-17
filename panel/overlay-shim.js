@@ -43,7 +43,7 @@
 
   // Everything the worker posts to panels, under the same names.
   const source = new EventSource(`${base}events`)
-  for (const event of ['state', 'focus', 'listening', 'cancelled', 'level', 'partial', 'phase']) {
+  for (const event of ['state', 'focus', 'listening', 'cancelled', 'decided', 'level', 'partial', 'phase']) {
     source.addEventListener(event, (e) => {
       const payload = JSON.parse(e.data)
       if (event === 'state') speaking = Boolean(payload && payload.speaking)

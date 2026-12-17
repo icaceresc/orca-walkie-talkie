@@ -112,6 +112,8 @@ public static class WalkieHotkey {
         int id = msg.wParam.ToInt32();
         if (id < 1 || id > n) continue;
         IntPtr fg = GetForegroundWindow();
+        // Windows may still name a window that was just minimized: nothing is in front then.
+        if (IsIconic(fg)) fg = IntPtr.Zero;
         uint pid;
         GetWindowThreadProcessId(fg, out pid);
         bool orcaFront = Orca != 0 && pid == (uint)Orca;

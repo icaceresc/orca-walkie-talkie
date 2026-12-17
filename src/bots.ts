@@ -12,6 +12,10 @@
  *   `orca_session_id:<chat id>`. Mail that reaches a closed mailbox is lost.
  * - `terminal close` of a handle that no longer exists fails with `terminal_handle_stale`;
  *   `check` on such a handle answers an empty batch.
+ * - A chat takes messages of the person (checked on 1.4.311 and 1.4.312): `agent send` answers
+ *   `receipt.requestId`, `agent wait` with it a `status` (done, also with `turn: shared`; timed_out,
+ *   unproven, fenced, refused; it exits with an error code for all but done), and `agent read` the
+ *   newest entries, cut by number and by size, without the messages still in the queue.
  * - `check --peek` returns unread mail without marking it; a plain `check` marks its batch handled.
  */
 import { spawn } from 'node:child_process'
@@ -23,7 +27,20 @@ export type RunOptions = { input?: string; timeoutMs: number; signal?: AbortSign
 /** Runs `orca <args>`; injectable so tests never touch the real CLI. */
 export type Runner = (args: string[], options: RunOptions) => Promise<RunResult>
 
-export type Bot = { name: string; id: string; paused: boolean; specialty: string }
+export type Bot = {
+  name: string
+  id: string
+  paused: boolean
+  specialty: string
+  /** The paired Orca server the bot lives on (its shown name, and what the CLI calls it); absent: this computer. */
+  server?: { name: string; on: string }
+  /** Its server does not answer now: kept as last known. */
+  away?: boolean
+}
+/** What `bot list` gives: the bots, and the servers whose bots it left out because they do not answer now. */
+export type BotList = Bot[] & { unreachable?: string[] }
+/** Names a bot among all, two with the same name included: the name here, `name@server` for one on a server. */
+export const botKey = (b: Pick<Bot, 'name' | 'server'>): string => (b.server ? `${b.name}@${b.server.on}` : b.name)
 export type Mail = {
   messageId: string
   /** True only for a bot's answer (`payload.botAnswer`); other mail is never taken as one. */
@@ -38,6 +55,13 @@ export type Mail = {
   text: string
 }
 export type Chat = { id: string; title: string; lastActivityAt: number; home: boolean; closed: boolean }
+/** An agent as `orca agent show` gives it; `terminal`: the handle of the terminal it runs in (null: a chat). */
+export type AgentPlace = { state: string | null; terminal: string | null }
+/** What a chat's agent said (`agent read`): the newest entries, oldest first, word for word. `limited`: there are older ones. `state`: of its latest turn. */
+export type ChatEntry = { kind: string; role: string; text: string; /** A question or permission still open. */ pending?: boolean; /** Too big for Orca to give whole. */ shortened?: boolean }
+export type ChatRead = { entries: ChatEntry[]; state: string | null; limited: boolean }
+/** How the turn that took a message goes (`agent wait`): done (also one shared with another message), timed_out, unproven (`reason`), fenced or refused. */
+export type TurnWait = { status: string; outcome: string | null; reason?: string }
 /** One choice button of a "Needs you" question; `recommended` is the one the bot marked. */
 export type AskOption = { label: string; recommended: boolean }
 /** One question of a card; `multi`: Orca lets the owner pick several of its options in one reply. */
@@ -59,9 +83,12 @@ export type Ask = {
 
 export class CliError extends Error {
   code: string
-  constructor(code: string, message: string) {
+  /** The request of a send whose outcome is not known: with it the same send is repeated, never sent twice. */
+  requestId?: string
+  constructor(code: string, message: string, requestId?: string) {
     super(message)
     this.code = code
+    if (requestId) this.requestId = requestId
   }
 }
 
@@ -155,7 +182,8 @@ export function parseEnvelope(run: RunResult, what: string): Record<string, Json
   if (isObject(json)) {
     if (json.ok === false || isObject(json.error)) {
       const error = isObject(json.error) ? json.error : {}
-      throw new CliError(str(error.code) ?? 'action_failed', str(error.message) ?? `${what} failed`)
+      const data = isObject(error.data) ? error.data : {}
+      throw new CliError(str(error.code) ?? 'action_failed', str(error.message) ?? `${what} failed`, str(data.orchestrationRequestId) ?? str(data.requestId) ?? undefined)
     }
     if (isObject(json.result)) return json.result
     return json
@@ -177,13 +205,17 @@ function lastJson(text: string): unknown {
   return undefined
 }
 
-export function parseBots(result: Record<string, Json>): Bot[] {
+export function parseBots(result: Record<string, Json>): BotList {
   const list = Array.isArray(result.bots) ? result.bots : []
-  return list.filter(isObject).flatMap((b) => {
+  const unreachable = (Array.isArray(result.unreachable) ? result.unreachable : []).filter(isObject).flatMap((s) => [str(s.name), str(s.on)].filter((n) => n !== null))
+  const bots: BotList = list.filter(isObject).flatMap((b) => {
     const name = str(b.name)
     if (!name) return []
-    return [{ name, id: str(b.id) ?? name, paused: b.paused === true, specialty: str(b.specialty) ?? '' }]
+    const on = isObject(b.server) ? (str(b.server.on) ?? str(b.server.name)) : null
+    const server = on && isObject(b.server) ? { name: str(b.server.name) ?? on, on } : null
+    return [{ name, id: str(b.id) ?? name, paused: b.paused === true, specialty: str(b.specialty) ?? '', ...(server ? { server } : {}) }]
   })
+  return unreachable.length ? Object.assign(bots, { unreachable }) : bots
 }
 
 export function parseTerminalHandle(result: Record<string, Json>): string {
@@ -235,6 +267,25 @@ export function parseChats(result: Record<string, Json>): Chat[] {
   })
 }
 
+export function parseChatRead(result: Record<string, Json>): ChatRead {
+  const entries = (Array.isArray(result.entries) ? result.entries : []).filter(isObject).map((e) => ({ kind: str(e.kind) ?? '', role: str(e.role) ?? '', text: typeof e.text === 'string' ? e.text : '', ...(e.pending === true ? { pending: true } : {}), ...(e.shortened === true ? { shortened: true } : {}) }))
+  return { entries, state: str(result.state), limited: result.limited === true }
+}
+
+export function parseRequestId(result: Record<string, Json>): string {
+  const id = isObject(result.receipt) ? str(result.receipt.requestId) : null
+  if (!id) throw new CliError('bad_output', 'agent send gave no requestId')
+  return id
+}
+
+export function parseAgentPlace(result: Record<string, Json>): AgentPlace {
+  const places = (Array.isArray(result.places) ? result.places : []).filter(isObject)
+  const place = places.find((p) => p.state === 'working') ?? places[0] ?? {}
+  // Only an agent that runs in a terminal has a handle; a chat has none.
+  const terminal = (str(place.kind) ?? str(result.kind)) === 'terminal' ? Object.values(place).find((v) => typeof v === 'string' && v.startsWith('term_')) : null
+  return { state: str(place.state), terminal: str(terminal) }
+}
+
 /** The questions in an `orca bot item list --status needs-you` answer (items without one are skipped). */
 export function parseAsks(result: Record<string, Json>, bot: string): Ask[] {
   const items = Array.isArray(result.items) ? result.items : []
@@ -267,7 +318,19 @@ export function parseAsks(result: Record<string, Json>, bot: string): Ask[] {
 
 // ---------------------------------------------------------------------------------------------
 
-export type SendRequest = { from: string; bot: string; subject: string; body: string; chat?: string }
+/**
+ * `bot`: a name, or an id with `on` (the paired server it lives on). `request`: a UUID for this
+ * message; sending it again with the same one and the same content gives the first send's answer
+ * instead of a second message (checked on Orca 1.4.311; other content is refused).
+ */
+export type SendRequest = { from: string; bot: string; on?: string; subject: string; body: string; chat?: string; request?: string }
+/** Errors that do not say whether the message went out: Orca may have taken it. */
+export const UNSURE_CODES: ReadonlySet<string> = new Set(['timeout', 'bad_output', 'runtime_timeout', 'runtime_unavailable', 'remote_runtime_unavailable', 'invalid_runtime_response', 'delivery_in_progress', 'operation_unknown'])
+
+/** `agent send` gives up by itself after a minute, and then says under which request: it has to get to say it. */
+const CHAT_SEND_TIMEOUT_MS = 70_000
+
+const at = (server?: string): string[] => (server ? ['--environment', server] : [])
 
 export type OrcaCliOptions = {
   run: Runner
@@ -294,17 +357,55 @@ export class OrcaCli {
     return parseEnvelope(run, what)
   }
 
-  async listBots(): Promise<Bot[]> {
+  async listBots(): Promise<BotList> {
     return parseBots(await this.call(['bot', 'list'], 'bot list'))
   }
 
-  async listChats(bot: string): Promise<Chat[]> {
-    return parseChats(await this.call(['bot', 'chats', '--bot', bot], 'bot chats'))
+  /** `server` (here and below): the paired server to ask, with the bot's id; absent, this computer. */
+  async listChats(bot: string, server?: string): Promise<Chat[]> {
+    return parseChats(await this.call(['bot', 'chats', '--bot', bot, ...at(server)], 'bot chats'))
   }
 
   /** The questions `bot` has put to its owner and nobody answered (items in "Needs you"). */
-  async listAsks(bot: string): Promise<Ask[]> {
-    return parseAsks(await this.call(['bot', 'item', 'list', '--bot', bot, '--everyone', '--status', 'needs-you'], 'bot item list'), bot)
+  async listAsks(bot: string, server?: string): Promise<Ask[]> {
+    return parseAsks(await this.call(['bot', 'item', 'list', '--bot', bot, '--everyone', '--status', 'needs-you', ...at(server)], 'bot item list'), bot)
+  }
+
+  /** What the agent of a chat is doing, and where. */
+  async agentPlace(chatId: string, server?: string): Promise<AgentPlace> {
+    return parseAgentPlace(await this.call(['agent', 'show', `orca_session_id:${chatId}`, ...at(server)], 'agent show'))
+  }
+
+  /** Interrupts the turn of an agent that runs in a terminal. Orca has no command for a chat (`--interrupt` elsewhere only takes a worker's dispatch). */
+  async interruptTerminal(handle: string, server?: string): Promise<void> {
+    await this.call(['terminal', 'send', '--terminal', handle, '--interrupt', ...at(server)], 'terminal send --interrupt')
+  }
+
+  /** Puts `text` in the turn a chat agent is running (Orca has no stop for it: this only asks). */
+  async steer(chatId: string, text: string, server?: string): Promise<void> {
+    await this.call(['agent', 'send', `orca_session_id:${chatId}`, text, '--now', ...at(server)], 'agent send')
+  }
+
+  /**
+   * Puts `text` in a chat as a message of the person (behind the turn it is in, if any) and answers
+   * its request id. `request`: an earlier try's id; Orca only repeats that one, or refuses with
+   * `retry_not_replayable` when it never got it.
+   */
+  async sendToChat(chatId: string, text: string, options: { on?: string; request?: string } = {}): Promise<string> {
+    const args = ['agent', 'send', `orca_session_id:${chatId}`, ...(text.startsWith('--') ? [`--text=${text}`] : [text]), ...(options.request ? ['--retry-request', options.request] : []), ...at(options.on)]
+    return parseRequestId(await this.call(args, 'agent send', { timeoutMs: CHAT_SEND_TIMEOUT_MS }))
+  }
+
+  /** Waits up to `seconds` (600 at most) for the turn that took a message to end. */
+  async waitTurn(request: string, seconds: number, server?: string, signal?: AbortSignal): Promise<TurnWait> {
+    const result = await this.call(['agent', 'wait', request, '--timeout', String(seconds), ...at(server)], 'agent wait', { timeoutMs: seconds * 1000 + 30_000, signal })
+    const reason = str(result.reason)
+    return { status: str(result.status) ?? 'unproven', outcome: str(result.outcome), ...(reason ? { reason } : {}) }
+  }
+
+  /** The newest `limit` entries (100 at most) of a chat. */
+  async readChat(chatId: string, limit: number, server?: string): Promise<ChatRead> {
+    return parseChatRead(await this.call(['agent', 'read', `orca_session_id:${chatId}`, '--limit', String(limit), ...at(server)], 'agent read'))
   }
 
   /** Opens a mailbox terminal and answers its handle. */
@@ -331,6 +432,9 @@ export class OrcaCli {
     const args = ['orchestration', 'send', '--to', `bot:${request.bot}`, '--type', 'question', '--subject', request.subject,
       '--body-file', '-', '--from', request.from]
     if (request.chat) args.push('--chat', request.chat)
+    // This computer's Orca carries it, and the answer comes back to this mailbox.
+    if (request.on) args.push('--on', request.on)
+    if (request.request) args.push('--retry-request', request.request)
     return parseMessageId(await this.call(args, 'send', { input: request.body }))
   }
 

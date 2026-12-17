@@ -17,7 +17,8 @@ Windows · Whisper local · DualSense opcional</p>
 
 Walkie Talkie for Orca es un plugin de [Orca](https://orca.dev). Pone un walkie-talkie para tus Bots en la
 barra lateral derecha: el micrófono graba, Whisper convierte tu voz en texto en tu propia PC, el
-texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese bot.
+texto va al bot que elegiste como un mensaje en su chat y la respuesta se lee en voz alta con la voz
+de ese bot. El panel muestra lo que el bot escribió ahí, palabra por palabra.
 
 ## El ciclo
 
@@ -27,9 +28,12 @@ texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese
    hablás. Lo que un bot estaba leyendo se corta en ese instante.
 3. **Enviar** (Cuadrado otra vez): la grabación pasa a texto y va al bot. La Cruz también envía lo
    que ya está en la caja. El Triángulo mientras grabás frena y deja el texto sin enviar.
-4. **El Círculo** siempre nombra lo que hace en ese momento: *Descartar* al grabar, *Borrar* con un
-   mensaje sin enviar, *Callar* mientras se lee una respuesta. Sin nada que hacer, está apagado.
-5. **Escuchar**: la respuesta se lee sola al llegar (lectura automática), o de nuevo cuando quieras.
+4. **El Círculo** siempre nombra lo que hace en ese momento: *Descartar* al grabar, *Callar* mientras
+   se lee una respuesta, *Borrar* con un mensaje sin enviar. Sin nada que hacer, está apagado.
+5. **Escuchar**: la respuesta se lee sola al llegar (lectura automática), entera, o de nuevo cuando
+   quieras: el Triángulo la calla, y otra vez la empieza de nuevo. La velocidad se elige en el panel. En
+   pantalla está siempre el último texto del chat en el que estás, entero y con su formato, aunque nunca
+   le hayas hablado desde acá. Al cambiar de bot o de chat se muestra sin leerlo en voz alta.
 6. **Respondé la pregunta de un bot con la cruceta y la Cruz.** Cuando un bot te pregunta algo en
    Orca, el panel muestra las opciones y lee la pregunta en voz alta (con la lectura automática
    activa). La opción recomendada empieza marcada. **Arriba / abajo** mueven entre las opciones,
@@ -38,8 +42,9 @@ texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese
    bot. Si el bot permite varias opciones, la Cruz marca y desmarca y el **Triángulo** confirma las
    marcadas. Si ninguna opción está marcada como recomendada, la Cruz te pide moverte primero: no
    se elige nada a ciegas. El **Cuadrado** responde por voz la pregunta que se ve: lo que digas va
-   como respuesta a esa pregunta, en el chat donde se hizo. El bot recibe la respuesta como un
-   mensaje en ese chat; Orca deja el item en *Needs you* hasta que el propio bot lo mueva (no se
+   como respuesta a esa pregunta, en el chat donde se hizo. El **Círculo mantenido** 0,6 segundos dice
+   que no. Solo se responde la pregunta que se ve: con el panel cerrado ningún botón responde nada. El bot recibe la respuesta como un
+   mensaje en ese chat, y lo que escribe ahí es lo que ves y escuchás; Orca deja el item en *Needs you* hasta que el propio bot lo mueva (no se
    encontró un comando para que un plugin responda la tarjeta como lo hacen sus respuestas rápidas).
 
 El panel muestra un paso a la vez (Escuchando, Transcribiendo, Pensando, Hablando) con un color por
@@ -55,9 +60,27 @@ el idioma en que estén escritas.
 | △ Triángulo | frenar y dejar el texto | volver a escuchar la respuesta / dejar de leer; confirmar las opciones marcadas de una pregunta múltiple |
 | Cruceta ↑ ↓ | nada | mover entre las opciones de una pregunta (solo con el panel abierto) |
 | Cruceta ← → | nada | cambiar de pregunta (solo con el panel abierto) |
-| ○ Círculo | tirar el audio | borrar lo de la caja / dejar de leer |
+| ○ Círculo | tirar el audio | dejar de leer / borrar lo de la caja |
+| ○ Círculo, mantenido 0,6 s | tirar el audio | decir que no a la pregunta que se ve |
+| Options, mantenido 0,6 s | frenar al agente | frenar al agente; al de un chat se lo pide |
 | L1 / R1 | bot anterior / siguiente | bot anterior / siguiente |
+| L2 / R2 | nada | chat anterior / siguiente del bot (solo con el panel abierto) |
 | Touchpad | abrir / cerrar el panel | abrir / cerrar el panel (desde cualquier ventana) |
+
+**Frenar a un agente.** Orca deja que un plugin interrumpa a un agente que corre en una terminal, no
+el chat de un bot. Al agente de un chat se lo pide: si Orca muestra que está trabajando, le manda un mensaje
+corto, en el idioma del chat, para que frene y espere. El panel dice «le pedí que frene», y que frenó solo
+cuando Orca lo muestra. Si sigue durante dos minutos, también lo dice: usá el botón Detener de ese chat en Orca.
+
+**Para quién son tus palabras.** El bot, el chat y la pregunta quedan fijos cuando empezás a hablar (o a escribir) y
+acompañan a esas palabras hasta que se envían o se borran: L1 / R1 mientras hablás cambia lo que ves, no quién lo
+recibe. Si la caja tiene palabras para algo distinto de lo que ves, una línea arriba dice para quién son y un botón las
+pasa a lo que ves. Si la pregunta o el chat se cerró, no se envía nada y el panel lo dice. Mientras haya otra
+pregunta a la vista, esas palabras esperan a un lado y la Cruz responde la pregunta. Sin pregunta a la vista, la Cruz que
+sigue al aviso se las manda al mismo bot como mensaje; un reinicio, u otro bot, chat o pregunta, hace que el panel avise
+de nuevo antes. Un mensaje que no pudo salir vuelve a la caja, y durante 0,6 segundos ningún botón lo envía ni lo borra.
+Si Orca no lo confirmó, el plugin lo busca en el chat del bot: si está, espera su respuesta; si no está, podés
+enviarlo de nuevo. Mientras Orca no sepa decirlo, el panel lo avisa y el mensaje no sale otra vez.
 
 Condiciones: todos los botones salvo el touchpad actúan solo con Orca al frente (L1 y R1 también). Apretar el touchpad mientras grabás detiene la grabación y deja lo escuchado en la caja de mensaje. El touchpad
 necesita que la tecla de abrir/cerrar (F13, o la libre que nombra el panel) esté registrada. La
@@ -65,17 +88,20 @@ Cruz responde la pregunta de un bot solo si la respuesta puede enviarse al chat 
 cruceta no hace nada con el panel cerrado (u oculto), así que nunca molesta en un juego; con el
 panel abierto actúa como los demás botones.
 
-### Con la capa abierta, el juego no oye el mando
+### El mando y el juego detrás de la capa
 
-Con la capa abierta sobre un juego, un botón apretado en el panel llegaría también al juego. Por
-eso, solo mientras la capa está abierta, el plugin oculta al juego el mando virtual Xbox 360 de DSX
+**Un juego que ya tenía el mando abierto sigue oyendo los botones mientras la capa está abierta:
+conviene pausarlo antes.** Un ajuste opcional oculta el mando solo a los programas que lo abran en ese rato.
+
+Con la capa abierta sobre un juego, un botón apretado en el panel llegaría también al juego. Con
+el ajuste activado, y solo mientras la capa está abierta, el plugin oculta el mando virtual Xbox 360 de DSX
 con [HidHide](https://github.com/nefarius/HidHide), y lo vuelve a mostrar al cerrarla (también al
 próximo arranque, si Orca se cerró en el medio). Nada cambia para siempre en DSX ni en HidHide.
 Límites: necesita HidHide instalado y con el ocultamiento activado (si no, no hace nada y el juego
 conserva el mando). Probado en vivo con un programa que no está en la lista de HidHide: el que abre
 el mando con la capa abierta no encuentra ningún mando, y lo recupera al cerrarla; pero un programa
 que ya tenía el mando abierto antes de abrir la capa lo sigue leyendo (Windows conserva su
-descriptor abierto), así que un juego que ya está corriendo puede seguir oyendo los botones. Un
+descriptor abierto), así que un juego que ya está corriendo sigue oyendo los botones. Un
 mando que no pase por el mando virtual de DSX no se oculta, ni tampoco un mando Xbox real (tiene los
 mismos ids de fabricante y producto, así que el plugin le pregunta a Windows si cada mando cuelga del
 hub USB virtual de DSX y oculta solo los que sí). Viene **desactivado**: el ajuste **Mando con la capa
@@ -84,7 +110,7 @@ abierta** lo activa.
 ## Requisitos
 
 - **Windows 10 u 11** con Windows PowerShell 5.1 (viene incluido).
-- **Orca 1.4.282 o más nuevo** (aplicación de escritorio) con al menos un Bot de Orca.
+- **Orca 1.4.311 o más nuevo** (aplicación de escritorio) con al menos un Bot de Orca.
 - **Python 3.10 o más nuevo**, para los motores locales (ver Instalación).
 - **Whisper, local**: large-v3-turbo con [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
   unos 1,6 GB. Corre en una GPU NVIDIA de 6 GB o más, o en la CPU. Con él, tu voz se convierte en
@@ -114,7 +140,7 @@ catálogo: corrélos desde un clon de este repositorio (el comando de arriba), s
 instalaste el plugin.
 
 Aprobá lo que muestra. Pide su propio almacenamiento y ajustes, `workspace:read` para abrir su
-buzón de respuestas en el espacio de trabajo al frente, y `workspace:write` para ocultar la barra
+buzón de respuestas (solo para un bot o una pregunta sin chat abierto) en el espacio de trabajo al frente, y `workspace:write` para ocultar la barra
 lateral derecha cuando la tecla de abrir/cerrar cierra el panel. Abrí el panel **Walkie Talkie for Orca**
 (ícono de bot) en la barra lateral derecha.
 
@@ -209,28 +235,39 @@ y estás de nuevo en el juego, con su ventana otra vez al frente.
 
 Ajustes → Plugins → Walkie Talkie for Orca.
 
-- **Idioma de la interfaz**: el panel, la barra de estado y los mensajes del propio plugin siguen el
+- **Idioma de la interfaz**: el panel y los mensajes del propio plugin siguen el
   idioma de Orca (español para cualquier variante, inglés para el resto); este ajuste fuerza inglés o
   español. Los títulos de los comandos y esta página de ajustes quedan siempre en inglés: Orca no
   traduce el manifiesto de un plugin.
 - **Open key with another app in front**: la capa sobre la aplicación (por defecto) o traer Orca al frente.
 - **Dónde caen los mensajes**: el Home Chat del bot (por defecto) o un chat Walkie dedicado por bot.
-- **Leer las respuestas en voz alta automáticamente**, y **Avisarle al bot que su respuesta se
-  leerá en voz alta** (una línea corta que pide una respuesta breve y simple).
+- **Leer las respuestas en voz alta automáticamente**.
 - **Cómo se captan tus palabras**: Whisper local (por defecto) o dictado de Windows. **Idioma que
   hablás**: español o inglés automático, o uno de los dos.
 - **Motor de voz**: voces neuronales de Edge (por defecto) o voces de Windows. **Velocidad**,
   **Volumen**.
 - **Una voz por bot**: se elige en el panel bajo el nombre del bot; hay catorce voces en español,
   cada una emparejada con una inglesa del mismo género.
+- **La foto de un bot de un servidor vinculado** no está en esta computadora: poné una copia en
+  `%LOCALAPPDATA%\walkie\avatars\<nombre>@<servidor>.png` (también jpg o webp).
 - **Respuesta del DualSense** y **fuerza de la vibración**.
 
 ## Cómo funciona
 
-La API de plugins de Orca no tiene métodos de bots, así que el worker maneja la CLI `orca`
-(`orca bot list`, `orca orchestration send --to bot:<nombre>`). Las respuestas vuelven por correo a
-una pestaña de terminal chica titulada "Walkie Talkie for Orca", que se abre mientras hay una respuesta
-pendiente y se cierra 30 s después de la última; dejala abierta mientras esperás. Un ayudante de
+La API de plugins de Orca no tiene métodos de bots, así que el worker maneja la CLI `orca`. Lo que decís
+o escribís entra en el chat del bot como un mensaje tuyo (`orca agent send`), sin nada agregado;
+`orca agent wait` avisa cuándo termina su turno y `orca agent read` da lo que escribió. Durante una hora
+después de una respuesta se vuelve a mirar el chat, porque un bot puede decir «ya lo miro» y escribir el
+resultado después.
+
+Tu respuesta a la pregunta de un bot va igual, al chat que la hizo. Dos cosas siguen yendo por correo
+(`orca orchestration send`): el primer mensaje a un bot que todavía no tiene chat, y la respuesta a una
+pregunta cuyo chat está cerrado o que Orca no lista. Para eso se abre una pestaña de terminal chica
+titulada "Walkie Talkie for Orca", que se queda hasta una hora después de la última respuesta; dejala
+abierta mientras esperás.
+
+Orca le da a un plugin solo la parte más nueva de un chat. Si el último texto quedó más
+atrás, después de muchísimas herramientas seguidas, el panel dice que no lo pudo leer: está en su chat. Un ayudante de
 PowerShell reproduce el audio, otro tiene las teclas globales, y un proceso de Python graba el
 micrófono y corre Whisper (se descarga de memoria tras 10 minutos sin uso). La lógica del ciclo
 (`src/core.ts`) no importa nada de Orca.

@@ -5,6 +5,8 @@
  * really live inside that folder (a link that points elsewhere is ignored); the bot's name is
  * only compared with the names in the `bot.json` files, never used as a path. The folder index is
  * kept for a short while so asking for eight pictures scans the folder once.
+ * The folder of a bot of a paired server is on that server: its picture here is a copy the person
+ * puts in `%LOCALAPPDATA%\walkie\avatars\<name>@<server>.png` (or jpg, jpeg, webp), read with the same care.
  */
 import { open, readdir, realpath, stat } from 'node:fs/promises'
 import os from 'node:os'
@@ -20,11 +22,15 @@ export type AvatarInfo = {
 const MAX_PICTURE = 6 * 1024 * 1024
 const MAX_META = 64 * 1024
 const PICTURES = ['avatar.png', 'avatar.jpg', 'avatar.jpeg', 'avatar.webp']
+const COPIES = ['.png', '.jpg', '.jpeg', '.webp']
 const HEX = /^#[0-9a-fA-F]{6}$/
 const INDEX_TTL_MS = 30_000
 
 type Entry = { dir: string; meta: Record<string, unknown> }
 const indexes = new Map<string, { at: number; byName: Map<string, Entry> }>()
+
+/** The person's copies of the pictures of bots on servers. */
+export const copiesRoot = (): string | null => (process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'walkie', 'avatars') : null)
 
 /** Orca's folder of bots. */
 export const botsRoot = (): string => path.join(os.homedir(), '.orca', 'bots')
@@ -94,6 +100,24 @@ export async function readLocalBots(root = botsRoot()): Promise<{ name: string; 
   return found
     .map(({ meta }) => ({ name: String(meta.name), id: typeof meta.id === 'string' && meta.id ? meta.id : String(meta.name), paused: false, specialty: '' }))
     .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** The picture of the bot `name` of a paired server, which has these `servers` names (as shown, and as Orca addresses it). */
+export async function readServerAvatar(name: string, servers: readonly string[], root = copiesRoot()): Promise<AvatarInfo> {
+  const none = { color: null, image: null }
+  if (!root) return none
+  const files = await readdir(root).catch(() => [] as string[])
+  for (const server of servers) {
+    for (const ending of COPIES) {
+      // Compared with the files there are: the names never make a path.
+      const wanted = `${name}@${server}${ending}`.toLowerCase()
+      const file = files.find((f) => f.toLowerCase() === wanted)
+      const bytes = file ? await readInside(root, file, MAX_PICTURE) : null
+      const mime = bytes ? mimeOf(bytes) : null
+      if (bytes && mime) return { color: null, image: `data:${mime};base64,${bytes.toString('base64')}` }
+    }
+  }
+  return none
 }
 
 /** The avatar of the bot called `name`; nothing found gives `{ color: null, image: null }`. */

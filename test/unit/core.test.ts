@@ -1,7 +1,7 @@
 // The Orca-free core with fakes (test/unit/fakes.ts): CLI, voice, storage, settings.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { WalkieCore, ANSWER_TIMEOUT_MS, DEFAULT_SETTINGS, MAILBOX_GRACE_MS, readSettings, type WalkieState } from '../../src/core.ts'
+import { WalkieCore, ANSWER_TIMEOUT_MS, FOLLOW_MS, DEFAULT_SETTINGS, MAILBOX_GRACE_MS, readSettings, type WalkieState } from '../../src/core.ts'
 import { answerMail, FakeCliError, fakeCli, fakeStore, fakeTimers, gate, instantSleep, tick } from './fakes.ts'
 
 /** A voice whose `speak` lasts until `finish()` or `stop()`. */
@@ -94,6 +94,7 @@ test('loads bots, selects the first active one and cycles skipping paused bots',
   const t = setup()
   await t.core.start()
   assert.equal(t.core.state().selected, 'Orion')
+  await tick()
   assert.equal(t.core.state().detail, 'Ready.')
   assert.equal((await t.core.nextBot()).selected, 'Atlas')
   await tick()
@@ -112,7 +113,7 @@ test('loads bots, selects the first active one and cycles skipping paused bots',
   await t.core.dispose()
 })
 
-test('send -> waiting -> answer read aloud -> mailbox closed after the grace period', async () => {
+test('send -> waiting -> answer read aloud, with no mailbox', async () => {
   const t = setup()
   await t.core.start()
   t.core.setDraft('Hola Orion, ¿qué color usarías para un avatar?')
@@ -121,16 +122,13 @@ test('send -> waiting -> answer read aloud -> mailbox closed after the grace per
   assert.deepEqual([state.status, state.detail, state.draft], ['waiting', 'Waiting for Orion…', ''])
   assert.ok(t.states.some((s) => s.status === 'sending'))
   const [sent] = t.f.sent
-  assert.equal(sent.subject, 'Hola Orion, ¿qué color usarías para un avatar')
-  assert.ok(sent.body.startsWith('(Dictado por voz por tu dueño con Walkie Talkie for Orca'))
-  t.f.deliver('term_1', answerMail(sent.id, 'Orion', 'Elijo el **rojo bermellón**: se lee a 32 px.'))
+  assert.deepEqual([sent.chat, sent.body], ['home-Orion', 'Hola Orion, ¿qué color usarías para un avatar?'], 'the words as they are, with no note around them')
+  t.f.chats.say('home-Orion', 'Elijo el **rojo bermellón**: se lee a 32 px.')
   await tick()
   assert.equal(t.core.state().answer?.text, 'Elijo el **rojo bermellón**: se lee a 32 px.')
   assert.deepEqual(t.spoken.at(-1), { text: 'Elijo el rojo bermellón: se lee a 32 px.', lang: 'es', volume: 15 })
   assert.equal(t.core.state().detail, 'Done.')
-  t.t.fire(MAILBOX_GRACE_MS)
-  await tick()
-  assert.ok(t.f.log.includes('close term_1'))
+  assert.equal(t.f.count('create'), 0, 'a message needs no mailbox')
   await t.core.dispose()
 })
 
@@ -142,7 +140,7 @@ test('onArrival: told once per answer, after the state change, for the first ans
   t.core.setDraft('Hola Orion')
   const { outcome } = await t.core.send()
   assert.equal(outcome, 'sent')
-  t.f.deliver('term_1', answerMail(t.f.sent[0].id, 'Orion', 'first ever'))
+  t.f.chats.say('home-Orion', 'first ever')
   await tick()
   assert.deepEqual(told, ['Orion:first ever'])
   await t.core.dispose()
@@ -205,7 +203,8 @@ test('#9 Stop during one answer never lets a queued answer start', async () => {
   await t.core.send('Hello Orion')
   t.core.select('Atlas')
   await t.core.send('Hello Atlas')
-  t.f.deliver('term_1', answerMail('msg_1', 'Orion', 'first answer'), answerMail('msg_2', 'Atlas', 'second answer'))
+  t.f.chats.say('home-Orion', 'first answer')
+  t.f.chats.say('home-Atlas', 'second answer')
   await tick()
   assert.deepEqual(t.spoken.map((s) => s.text), ['Orion: first answer.'], 'the second waits in the queue')
   assert.equal(t.core.state().speaking, true)
@@ -221,7 +220,7 @@ test('#9 switching bots cancels queued speech; speaking is set for any bot', asy
   await t.core.start()
   await t.core.send('Hi Orion')
   t.core.select('Atlas')
-  t.f.deliver('term_1', answerMail('msg_1', 'Orion', 'answer'))
+  t.f.chats.say('home-Orion', 'answer')
   await tick()
   const state = t.core.state()
   assert.equal(state.selected, 'Atlas')
@@ -247,7 +246,7 @@ test('#10 a dedicated chat the CLI lists as closed (or no longer lists) is dropp
   await tick()
   t.f.cli.chats.Orion = [{ id: 'new-chat', title: 'x', lastActivityAt: 2, home: false, closed: false }]
   await t.core.send('Otra')
-  assert.ok(t.f.log.includes('send Orion from term_1 chat new-chat'))
+  assert.deepEqual([t.f.sent[1].chat, t.f.sent[1].from], ['new-chat', ''], 'straight to the chat that was opened')
   await t.core.dispose()
 })
 
@@ -255,8 +254,8 @@ test('#10 if bot chats fails, the known chat is kept', async () => {
   const t = setup({ settings: { chat: 'dedicated' }, storage: { journal: { v: 1, handle: null, closing: [], pending: {}, held: [], seen: [], answers: {}, chats: { Orion: 'c1' } } } })
   await t.core.start()
   t.f.cli.chatsError = new FakeCliError('timeout')
-  await t.core.send('Hola')
-  assert.ok(t.f.log.includes('send Orion from term_1 chat c1'))
+  assert.equal((await t.core.send('Hola')).outcome, 'sent')
+  assert.equal(t.f.sent[0].chat, 'c1')
   await t.core.dispose()
 })
 
@@ -306,7 +305,8 @@ test('V8 two answers from one bot in one batch are both read, each with its own 
   await t.core.start()
   await t.core.send('Uno')
   await t.core.send('Dos')
-  t.f.deliver('term_1', answerMail('msg_1', 'Orion', 'first'), answerMail('msg_2', 'Orion', 'second', { id: 'b2' }))
+  t.f.chats.say('home-Orion', 'first')
+  t.f.chats.say('home-Orion', 'second')
   await tick()
   assert.deepEqual(t.spoken.map((x) => x.text), ['first.', 'second.'])
   assert.equal(t.core.state().answer?.text, 'second', 'Listen replays the last one')
@@ -329,7 +329,7 @@ test('an answer from another bot is read with its name first', async () => {
   await t.core.start()
   await t.core.send('Hello Orion')
   t.core.select('Atlas')
-  t.f.deliver('term_1', answerMail('msg_1', 'Orion', 'Use red.'))
+  t.f.chats.say('home-Orion', 'Use red.')
   await tick()
   assert.equal(t.spoken.at(-1)?.text, 'Orion: Use red.')
   await t.core.dispose()

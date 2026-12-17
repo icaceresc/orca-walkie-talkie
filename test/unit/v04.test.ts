@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { readFileSync } from 'node:fs'
+import { symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { forgetAvatarIndex, readAvatar, readLocalBots } from '../../src/avatars.ts'
+import { forgetAvatarIndex, readAvatar, readLocalBots, readServerAvatar } from '../../src/avatars.ts'
 import { parseAsks, type Ask } from '../../src/bots.ts'
 import { ASK_POLL_MS, WalkieCore, type WalkieState, type Settings } from '../../src/core.ts'
 import { defaultVoiceFor, edgeVoice, VOICES, voiceFor } from '../../src/voices.ts'
@@ -171,7 +172,7 @@ test('1.2.7: the bots come from their own folders when `orca bot list` never ans
 })
 
 test('Cross accepts the recommended option: the answer goes to the item chat and is not offered again', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   const { outcome, state } = await t.core.acceptAsk()
@@ -193,7 +194,7 @@ test('Cross accepts the recommended option: the answer goes to the item chat and
 })
 
 test('Cross from the panel names the question it shows: a different one is not answered', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   const refused = await t.core.acceptAsk('some-older-question')
@@ -205,7 +206,7 @@ test('Cross from the panel names the question it shows: a different one is not a
 })
 
 test('a tap chooses another option; an unmarked question is never answered by Cross', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false }, storage: { locale: 'es-AR' } })
+  const t = setup({ settings: { autoRead: false }, storage: { locale: 'es-AR' } })
   const plain = ask({ decisions: [{ question: '¿Cuál dejo?', options: [{ label: 'Una', recommended: false }, { label: 'Otra', recommended: false }] }] })
   t.f.cli.asks.Orion = [plain]
   await t.core.start()
@@ -221,7 +222,7 @@ test('a tap chooses another option; an unmarked question is never answered by Cr
 })
 
 test('several decisions are answered one after another; one without a marked option is never picked blind', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   const two = ask({
     decisions: [
       { question: '¿Publico?', options: [{ label: 'Sí', recommended: true }, { label: 'No', recommended: false }] },
@@ -294,7 +295,7 @@ test('review 1: when Orca cannot be asked, Cross never sends the cached option',
 })
 
 test('review 2: a question that replaced the one on screen is shown, never answered blind', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   t.f.cli.asks.Orion = [ask({ eventId: 'ev2', decisions: [{ question: '¿Y esta?', options: [{ label: 'Nunca', recommended: true }] }] })]
@@ -388,7 +389,7 @@ test('review 8: a text with no clear language is read in the interface language 
   await t.core.start()
   t.core.setDraft('Hola')
   await t.core.send()
-  t.f.deliver('term_1', answerMail(t.f.sent[0].id, 'Orion', 'Perfecto, funciona.'))
+  t.f.chats.say('home-Orion', 'Perfecto, funciona.')
   await tick()
   assert.deepEqual([t.spoken.at(-1)?.lang, t.spoken.at(-1)?.es], ['es', 'es-AR-TomasNeural'])
   await t.core.dispose()
@@ -413,7 +414,7 @@ test('each bot reads with its own voice; English text uses the paired English vo
   await t.core.start()
   t.core.setDraft('Hola')
   await t.core.send()
-  t.f.deliver('term_1', answerMail(t.f.sent[0].id, 'Orion', 'Elijo el rojo bermellón.'))
+  t.f.chats.say('home-Orion', 'Elijo el rojo bermellón.')
   await tick()
   assert.equal(t.spoken.at(-1)?.es, defaultVoiceFor('Orion'))
   assert.match(t.spoken.at(-1)!.es, /^es-/)
@@ -454,7 +455,7 @@ test('beginDictation cuts the reading at once; answers wait and are read after t
   await t.core.start()
   t.core.setDraft('Hola')
   await t.core.send()
-  t.f.deliver('term_1', answerMail(t.f.sent[0].id, 'Orion', 'Primera respuesta larga.'))
+  t.f.chats.say('home-Orion', 'Primera respuesta larga.')
   await tick()
   assert.equal(t.voice.speaking, true, 'the bot is talking')
   t.core.beginDictation()
@@ -463,7 +464,7 @@ test('beginDictation cuts the reading at once; answers wait and are read after t
   // While recording: an answer arrives and a bot switch is announced: nothing is said.
   t.core.setDraft('Otra')
   await t.core.send()
-  t.f.deliver('term_1', answerMail(t.f.sent[1].id, 'Orion', 'Segunda respuesta.'))
+  t.f.chats.say('home-Orion', 'Segunda respuesta.')
   await tick()
   t.core.select('Atlas', true)
   await tick()
@@ -524,6 +525,37 @@ test('readAvatar finds the bot by the name in its bot.json and returns its pictu
     assert.deepEqual(await readAvatar('nova\\..\\echo', root), { color: null, image: null })
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('readServerAvatar: the copy of the picture of a bot on a server, by its name and the server\'s', async () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'walkie-copies-'))
+  const root = path.join(base, 'avatars')
+  const none = { color: null, image: null }
+  const png = (mark: string) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(mark.repeat(20))])
+  const url = (b: Buffer) => `data:image/png;base64,${b.toString('base64')}`
+  try {
+    mkdirSync(path.join(root, 'sub'), { recursive: true })
+    writeFileSync(path.join(root, 'Nova@Studio.png'), png('a'))
+    writeFileSync(path.join(root, 'nova@attic.png'), png('b'))
+    writeFileSync(path.join(root, 'Echo@Studio.jpg'), Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('x'.repeat(20))]))
+    writeFileSync(path.join(root, 'Fake@Studio.png'), 'not a picture')
+    writeFileSync(path.join(root, 'Big@Studio.png'), Buffer.concat([png('c'), Buffer.alloc(7 * 1024 * 1024)]))
+    writeFileSync(path.join(base, 'Out@Studio.png'), png('d'))
+    writeFileSync(path.join(root, 'sub', 'In@Studio.png'), png('e'))
+    assert.deepEqual(await readServerAvatar('Nova', ['studio'], root), { color: null, image: url(png('a')) }, 'capitals do not matter')
+    assert.deepEqual(await readServerAvatar('Nova', ['Attic'], root), { color: null, image: url(png('b')) }, 'another bot of the same name has its own')
+    assert.deepEqual(await readServerAvatar('Nova', ['srv-1', 'Studio'], root), { color: null, image: url(png('a')) }, 'either name of the server')
+    assert.ok((await readServerAvatar('Echo', ['Studio'], root)).image?.startsWith('data:image/jpeg;base64,'))
+    for (const [name, server] of [['Nova', 'Cellar'], ['Fake', 'Studio'], ['Big', 'Studio'], ['../Out', 'Studio'], ['..\\Out', 'Studio'], ['sub/In', 'Studio'], ['sub\\In', 'Studio'], ['*', 'Studio']]) {
+      assert.deepEqual(await readServerAvatar(name, [server], root), none, `${name}@${server}`)
+    }
+    assert.deepEqual(await readServerAvatar('Nova', ['Studio'], path.join(base, 'missing')), none)
+    // A link that leaves the folder is not followed.
+    const linked = await symlink(path.join(base, 'Out@Studio.png'), path.join(root, 'Link@Studio.png')).then(() => true, () => false)
+    if (linked) assert.deepEqual(await readServerAvatar('Link', ['Studio'], root), none)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
   }
 })
 
@@ -604,7 +636,7 @@ test('1.2.0: a move on the question is read aloud: its place, then the option wi
 })
 
 test('1.2.0: Cross confirms the highlighted option; in a multiple question it ticks, and Triangle confirms the set', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [two()]
   await t.core.start()
   t.core.askMove('down') // "No"
@@ -632,7 +664,7 @@ test('1.2.0: Cross confirms the highlighted option; in a multiple question it ti
 })
 
 test('1.2.0: several options ticked go together, in the order of the options', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask({ decisions: [{ question: '¿Cuáles?', options: [{ label: 'A', recommended: false }, { label: 'B', recommended: false }, { label: 'C', recommended: false }], multi: true }] })]
   await t.core.start()
   const view = () => t.core.state().ask!
@@ -657,7 +689,7 @@ test('1.2.0: confirming a multiple question with nothing ticked asks for a tick 
 })
 
 test('1.2.0: a spoken answer replies to the question on screen, in the question chat, with its context', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [two()]
   await t.core.start()
   t.core.setDraft('Sí, pero esperá a mañana', 1)
@@ -676,7 +708,7 @@ test('1.2.0: a spoken answer replies to the question on screen, in the question 
 })
 
 test('1.2.0: a spoken answer to a one-question card is sent at once; with no question open it is a normal message', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   t.core.setDraft('La azul', 1)
@@ -688,15 +720,17 @@ test('1.2.0: a spoken answer to a one-question card is sent at once; with no que
   await t.core.dispose()
 })
 
-test('1.2.0: a failed send of a finished answer keeps the picks: Cross sends it again', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+test('1.2.0: words that answer and fail to send come back to the box, still for that question: Cross sends them again', async () => {
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   t.f.cli.sendErrors.push(new FakeCliError('boom', 'no se pudo'))
   t.core.setDraft('La azul', 1)
   assert.equal((await t.core.send()).outcome, 'failed')
-  assert.deepEqual(t.core.state().ask!.decisions[0].picked, ['La azul'])
-  assert.equal((await t.core.acceptAsk()).outcome, 'answered')
+  assert.equal(t.core.state().ask!.decisions[0].picked, null)
+  assert.deepEqual([t.core.state().draft, t.core.state().draftFor?.answers], ['La azul', true])
+  assert.equal((await t.core.send()).outcome, 'answered')
+  assert.equal(t.core.state().draft, '')
   assert.equal(t.f.sent[0].body, 'Sobre «¿Cuál dejo?»: La azul.')
   await t.core.dispose()
 })

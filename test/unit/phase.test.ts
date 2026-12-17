@@ -56,9 +56,15 @@ test('idle: Square talks; Cross, Triangle and Circle appear only when they have 
   assert.match(hintEs({ ...base, phase: 'idle', hasText: true }), /✕ envía.*○ borra/)
 })
 
-test('speaking: Triangle stops the reading; Circle stops it too, unless there is an unsent message (it deletes that first, as the worker does)', () => {
+test('speaking: Triangle and Circle stop the reading, also with an unsent message (the next Circle deletes it)', () => {
   assert.deepEqual(guideEs({ ...base, phase: 'speaking' }), { talk: 'Hablar', send: null, listen: 'Callar', cancel: 'Callar' })
-  assert.equal(guideEs({ ...base, phase: 'speaking', hasText: true }).cancel, 'Borrar')
+  assert.equal(guideEs({ ...base, phase: 'speaking', hasText: true }).cancel, 'Callar')
+})
+
+test('after an error Cross tries again', () => {
+  assert.equal(guideEs({ ...base, phase: 'error', hasText: true }).send, 'Reintentar')
+  assert.match(hintEs({ ...base, phase: 'error', hasText: true }), /✕ reintenta/)
+  assert.doesNotMatch(hintEs({ ...base, phase: 'error' }), /✕/)
 })
 
 test('a question: Cross accepts the marked option only when there is one and the box is empty', () => {
@@ -108,10 +114,10 @@ test('0.5.1: Circle never says "Cancelar": it names Descartar, Borrar or Callar,
   assert.equal(guideEs({ ...base, phase: 'transcribing' }).cancel, null)
 })
 
-test('0.5.1: another bot is being read aloud: Triangle and Circle stop it, unless words in the box come first', () => {
+test('0.5.1: another bot is being read aloud: Triangle and Circle stop it, words in the box or not', () => {
   const g = guideEs({ ...base, phase: 'idle', speaking: true, hasAnswer: true })
   assert.deepEqual([g.listen, g.cancel], ['Callar', 'Callar'])
-  assert.equal(guideEs({ ...base, phase: 'idle', speaking: true, hasText: true }).cancel, 'Borrar')
+  assert.equal(guideEs({ ...base, phase: 'idle', speaking: true, hasText: true }).cancel, 'Callar')
   assert.equal(guideEs({ ...base, phase: 'thinking', speaking: true }).cancel, 'Callar')
   assert.equal(guideEs({ ...base, phase: 'listening', speaking: true }).cancel, 'Descartar')
 })

@@ -7,7 +7,7 @@ unusable). Nothing leaves the PC. Anything printed by libraries goes to stderr.
 
 Commands: {"cmd":"start","language":"auto|es|en","hotwords":"names"}, {"cmd":"stop"},
 {"cmd":"cancel"}, {"cmd":"quit"}, {"cmd":"transcribe","path":"file.wav"} (tests).
-Events: ready, started, level, partial, text, error.
+Events: up (commands are taken, the model still loads), ready, started, level, partial, text, error.
 """
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ MODEL = os.environ.get("WALKIE_STT_MODEL", "large-v3-turbo")
 RATE = 16000
 MAX_SECONDS = 120
 PARTIAL_EVERY = 1.6
+# A working microphone delivers a block every 0.1 s: none for this long means it is gone.
+LOST_AFTER = 1.5
 LANGS = ("es", "en")
 # Whisper's habitual inventions on silence or noise; dropped when they are all the audio held.
 HALLUCINATIONS = (
@@ -81,11 +83,32 @@ def load_model():
     raise RuntimeError("; ".join(errors))
 
 
+class MicError(Exception):
+    """The microphone could not be opened: `code` is `no-mic` or `mic-failed`."""
+
+    def __init__(self, code: str, mic: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.mic = mic
+
+
+def default_mic() -> str:
+    """The name of the microphone Windows gives by default; empty when there is none."""
+    import sounddevice as sd
+
+    try:
+        return str(sd.query_devices(kind="input")["name"])
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 class Recorder:
     def __init__(self) -> None:
         self.chunks: list = []
         self.stream = None
         self.level = 0.0
+        self.mic = ""
+        self.last_sound = 0.0
         self.lock = threading.Lock()
 
     def start(self) -> str:
@@ -94,19 +117,29 @@ class Recorder:
 
         self.chunks = []
         self.level = 0.0
+        # PortAudio lists the devices once, when it starts: list them again so a microphone plugged
+        # in (or picked in Windows) since then is the one that opens.
+        sd._terminate()
+        sd._initialize()
+        self.mic = default_mic()
+        if not self.mic:
+            raise MicError("no-mic", "", "Windows has no input device")
 
         def callback(indata, frames, time_info, status):  # noqa: ARG001
             block = indata[:, 0].copy()
             with self.lock:
+                self.last_sound = time.monotonic()
                 self.chunks.append(block)
                 self.level = float(np.sqrt(np.mean(block * block))) if len(block) else 0.0
 
-        self.stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=1600, callback=callback)
-        self.stream.start()
         try:
-            return str(sd.query_devices(sd.default.device[0])["name"])
-        except Exception:  # noqa: BLE001
-            return "default microphone"
+            self.last_sound = time.monotonic()
+            self.stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=1600, callback=callback)
+            self.stream.start()
+        except Exception as error:  # noqa: BLE001
+            self.close()
+            raise MicError("mic-failed", self.mic, str(error)) from error
+        return self.mic
 
     def audio(self):
         import numpy as np
@@ -115,7 +148,12 @@ class Recorder:
             chunks = list(self.chunks)
         return np.concatenate(chunks) if chunks else np.zeros(0, dtype="float32")
 
-    def stop(self):
+    def silent_for(self) -> float:
+        """Seconds since the microphone last delivered a block (silence is delivered too)."""
+        return time.monotonic() - self.last_sound
+
+    def close(self) -> None:
+        """Closes the microphone; what it recorded stays."""
         stream, self.stream = self.stream, None
         if stream is not None:
             try:
@@ -123,6 +161,9 @@ class Recorder:
                 stream.close()
             except Exception:  # noqa: BLE001
                 pass
+
+    def stop(self):
+        self.close()
         return self.audio()
 
 
@@ -145,13 +186,28 @@ def trim_tail(audio, frame_ms: int = 20, pad_s: float = 0.35):
 class Server:
     def __init__(self) -> None:
         self.model = None
-        self.device = "?"
+        self.load_error = None
         self.recorder = Recorder()
         self.recording = False
         self.language = "auto"
         self.hotwords = None
         self.model_lock = threading.Lock()
         self.session = 0
+
+    def load(self) -> None:
+        try:
+            self.model, device, compute = load_model()
+        except Exception as error:  # noqa: BLE001
+            self.load_error = str(error)
+            emit(event="error", message=f"could not load the model: {error}", fatal=True)
+            return
+        emit(event="ready", model=MODEL, device=device, compute=compute)
+
+    def wait_model(self) -> None:
+        while self.model is None:
+            if self.load_error:
+                raise RuntimeError(f"could not load the model: {self.load_error}")
+            time.sleep(0.05)
 
     # -- transcription -------------------------------------------------------------------
 
@@ -174,6 +230,7 @@ class Server:
         audio = trim_tail(audio)
         if len(audio) < RATE * 0.35:
             return "", self.language if self.language in LANGS else "es"
+        self.wait_model()
         with self.model_lock:
             language = self.pick_language(audio, self.language)
             segments, _ = self.model.transcribe(
@@ -218,8 +275,14 @@ class Server:
             emit(event="level", rms=round(self.recorder.level, 4))
             audio = self.recorder.audio()
             if len(audio) > RATE * MAX_SECONDS:
+                # The worker ends the recording at the same limit; the microphone closes here anyway.
+                self.recorder.close()
                 break
-            if time.monotonic() - last_partial >= PARTIAL_EVERY and len(audio) > RATE * 1.2:
+            if self.recorder.silent_for() > LOST_AFTER:
+                self.recorder.close()
+                emit(event="error", code="mic-lost", mic=self.recorder.mic, message="the microphone stopped giving sound")
+                break
+            if self.model is not None and time.monotonic() - last_partial >= PARTIAL_EVERY and len(audio) > RATE * 1.2:
                 last_partial = time.monotonic()
                 if self.model_lock.acquire(blocking=False):
                     self.model_lock.release()
@@ -274,12 +337,17 @@ class Server:
 
 def main() -> None:
     server = Server()
+    # Loaded here, not while recording: an import would hold the microphone's thread.
+    import numpy  # noqa: F401
+
     try:
-        server.model, server.device, compute = load_model()
+        mic = default_mic()
     except Exception as error:  # noqa: BLE001
-        emit(event="error", message=f"could not load the model: {error}", fatal=True)
-        return
-    emit(event="ready", model=MODEL, device=server.device, compute=compute)
+        print(f"microphones unavailable: {error}", file=sys.stderr)
+        mic = ""
+    # It records from now on; what is said while the model loads is transcribed when it is ready.
+    emit(event="up", mic=mic)
+    threading.Thread(target=server.load, daemon=True).start()
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -297,6 +365,8 @@ def main() -> None:
                 server.transcribe_file(str(command.get("path")))
             elif name == "quit":
                 break
+        except MicError as error:
+            emit(event="error", code=error.code, mic=error.mic, message=str(error))
         except Exception as error:  # noqa: BLE001
             emit(event="error", message=str(error))
     server.recording = False

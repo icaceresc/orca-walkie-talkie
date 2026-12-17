@@ -59,6 +59,11 @@
             </label>
           </div>
         </div>
+        <div id="chat" class="chat-row" aria-label="Chat" data-i18n-aria="panel.chat" hidden>
+          <button id="prev-chat" class="ask-step" type="button" title="Previous chat (L2)" data-i18n-title="panel.prevChat" data-i18n-aria="panel.prevChat"><span class="glyph shoulder mini">L2</span></button>
+          <span id="chat-title"></span>
+          <button id="next-chat" class="ask-step" type="button" title="Next chat (R2)" data-i18n-title="panel.nextChat" data-i18n-aria="panel.nextChat"><span class="glyph shoulder mini">R2</span></button>
+        </div>
       </section>
 
       <ol class="steps" id="steps" aria-label="Steps of the conversation" data-i18n-aria="panel.steps">
@@ -76,7 +81,7 @@
       <section id="ask" class="ask" aria-label="Bot question" data-i18n-aria="panel.question" hidden>
         <p class="ask-title">
           <span class="ask-beacon" aria-hidden="true">★</span>
-          <span><strong id="ask-bot"></strong><span data-i18n="panel.needsYou"> needs your decision</span></span>
+          <span><strong id="ask-bot"></strong><span data-i18n="panel.needsYou"> needs your decision</span><span id="ask-pending" class="ask-of"></span></span>
         </p>
         <p id="ask-context" class="ask-context muted"></p>
         <div id="ask-decisions"></div>
@@ -85,11 +90,28 @@
 
       <section class="reply" aria-label="Answer" data-i18n-aria="panel.reply">
         <div id="answer" class="answer" tabindex="0" aria-label="Latest answer" data-i18n-aria="panel.lastAnswer"></div>
+        <ul id="guide" class="guide" aria-label="What each button does" data-i18n-aria="panel.guide" hidden>
+          <li><span class="hint-glyph square" aria-hidden="true">□</span><span data-i18n="guide.talk">Talk, then send</span></li>
+          <li><span class="hint-glyph cross" aria-hidden="true">✕</span><span data-i18n="guide.send">Send, or choose</span></li>
+          <li><span class="hint-glyph triangle" aria-hidden="true">△</span><span data-i18n="guide.listen">Listen, go on, silence</span></li>
+          <li><span class="hint-glyph circle" aria-hidden="true">○</span><span data-i18n="guide.circle">Silence, discard, delete</span></li>
+          <li><span class="hint-glyph circle" aria-hidden="true">○</span><span data-i18n="guide.no">Held: say no</span></li>
+          <li><span class="hint-glyph shoulder" aria-hidden="true">Options</span><span data-i18n="guide.stop">Held: stop the agent</span></li>
+          <li><span class="hint-glyph shoulder" aria-hidden="true">L1 R1</span><span data-i18n="guide.bot">Change bot</span></li>
+          <li><span class="hint-glyph shoulder" aria-hidden="true">L2 R2</span><span data-i18n="guide.chat">Change chat</span></li>
+          <li><span class="hint-glyph shoulder" aria-hidden="true">↑↓ ←→</span><span data-i18n="guide.move">Move through options</span></li>
+          <li><span class="hint-glyph shoulder" aria-hidden="true">▭</span><span data-i18n="guide.open">Open or close</span></li>
+        </ul>
       </section>
 
       <section class="compose" aria-label="Message" data-i18n-aria="panel.message">
         <label for="draft" class="visually-hidden" data-i18n="panel.messageFor">Message for the bot</label>
+        <p id="draft-for" class="draft-for" hidden>
+          <span id="draft-for-text"></span>
+          <button id="draft-here" type="button" class="link" data-i18n="panel.draftHere">Make it for what I see</button>
+        </p>
         <textarea id="draft" rows="2" placeholder="□ Talk: what you say appears here" data-i18n-placeholder="panel.placeholder" spellcheck="true"></textarea>
+        <p id="mic" class="mic muted small" hidden></p>
       </section>
 
       <p id="notice" class="notice" hidden>
@@ -128,7 +150,7 @@
               <circle cx="8" cy="8" r="4.6" />
             </svg>
           </span>
-          <span id="cancel-label"></span>
+          <span id="cancel-label">Cancel</span>
         </button>
       </nav>
 
@@ -150,6 +172,8 @@
           </span>
           <span data-i18n="panel.hintClose">close</span>
         </span>
+        <button id="guide-toggle" class="speed" type="button" title="What each button does" aria-expanded="false" data-i18n-title="panel.guide" data-i18n-aria="panel.guide">?</button>
+        <button id="speed" class="speed" type="button" title="Reading speed" data-i18n-title="panel.speed" data-i18n-aria="panel.speed">1×</button>
         <label class="toggle"><input id="autoread" type="checkbox" /><span data-i18n="panel.autoRead">read aloud</span></label>
       </footer>
     </main>

@@ -79,6 +79,40 @@ test('LocalStt: a server that never answers is killed after its deadline', async
   assert.equal(p.killed(), 1)
 })
 
+test('LocalStt: a microphone that fails is named, and a recording that ends by itself is told', async () => {
+  const p = fakeProcess()
+  const stt = new LocalStt({ spawn: () => p.child, installed: () => true, idleMs: 60_000 })
+  const lost: object[] = []
+  stt.onLost((l) => lost.push(l))
+  const failing = stt.start({ language: 'es', hotwords: '' })
+  await tick()
+  p.say({ event: 'ready', model: 'm', device: 'cpu', compute: 'int8' })
+  await tick()
+  p.say({ event: 'error', code: 'mic-failed', mic: 'Desk microphone', message: 'unavailable' })
+  await assert.rejects(failing, (e: { code?: string; mic?: string }) => e.code === 'mic-failed' && e.mic === 'Desk microphone')
+  assert.equal(stt.recording, false)
+
+  const starting = stt.start({ language: 'es', hotwords: '' })
+  await tick()
+  p.say({ event: 'started', mic: 'Desk microphone' })
+  await starting
+  p.say({ event: 'error', code: 'mic-lost', mic: 'Desk microphone', message: 'gone' })
+  assert.deepEqual(lost, [{ reason: 'mic-lost', mic: 'Desk microphone' }])
+  // What it heard before can still be asked for.
+  const stopping = stt.stop()
+  await tick()
+  p.say({ event: 'text', text: 'hola', language: 'es', ms: 1 })
+  assert.equal((await stopping).text, 'hola')
+
+  const again = stt.start({ language: 'es', hotwords: '' })
+  await tick()
+  p.say({ event: 'started', mic: 'Desk microphone' })
+  await again
+  p.child.kill()
+  assert.deepEqual(lost.at(-1), { reason: 'engine', mic: 'Desk microphone' })
+  stt.dispose()
+})
+
 test('Piper: length scale follows the rate, and the synth returns the WAV the runner wrote', async () => {
   assert.equal(lengthScale(0), 1)
   assert.ok(lengthScale(50) < 1 && lengthScale(-50) > 1)
@@ -108,5 +142,34 @@ test('LocalStt: a looping transcript (the engine repeating a name) is collapsed,
   await tick()
   p.say({ event: 'text', text: `Hola ${loop}`, language: 'es', ms: 800 })
   assert.deepEqual(await stopping, { text: 'Hola Nova, Nova, Nora, Nora,', language: 'es', ms: 800 })
+  stt.dispose()
+})
+
+test('LocalStt: it records while the model loads, and a microphone error does not stop the loading', async () => {
+  const p = fakeProcess()
+  const stt = new LocalStt({ spawn: () => p.child, installed: () => true, idleMs: 60_000 })
+  const loading: boolean[] = []
+  const mics: string[] = []
+  stt.onLoading((l) => loading.push(l))
+  stt.onMic((m) => mics.push(m))
+  const failing = stt.start({ language: 'es', hotwords: '' })
+  p.say({ event: 'up', mic: 'Desk microphone' })
+  await tick()
+  p.say({ event: 'error', code: 'mic-failed', mic: 'Desk microphone', message: 'busy' })
+  await assert.rejects(failing, /busy/)
+  assert.equal(p.killed(), 0)
+
+  const starting = stt.start({ language: 'es', hotwords: '' })
+  await tick()
+  p.say({ event: 'started', mic: 'Desk microphone' })
+  await starting
+  assert.equal(stt.recording, true)
+  assert.deepEqual(loading, [true])
+  const stopping = stt.stop()
+  p.say({ event: 'ready', model: 'm', device: 'cpu', compute: 'int8' })
+  p.say({ event: 'text', text: 'primeras palabras', language: 'es', ms: 1 })
+  assert.equal((await stopping).text, 'primeras palabras')
+  assert.deepEqual(loading, [true, false])
+  assert.deepEqual(mics, ['Desk microphone'])
   stt.dispose()
 })

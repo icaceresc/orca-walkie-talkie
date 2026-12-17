@@ -1,11 +1,13 @@
 // The Orca adapter (src/worker.ts) over Orca's mock host (`orca plugin test`): commands, panel
-// requests and posts, status bar, storage and settings. The CLI and the voice are fakes.
-import { assert, mockHost, mountWorker as mountRaw, test } from 'orca/testing'
+// requests and posts, storage and settings. The CLI and the voice are fakes.
+import { FakeChats, homeOf } from '../unit/chats.ts'
+import { assert, hostError, mockHost, mountWorker as mountRaw, test } from 'orca/testing'
 import { OrcaCli, type RunOptions, type RunResult } from '../../src/bots.ts'
 import type { WalkieState, SendOutcome } from '../../src/protocol.ts'
 import type { HotkeyPress } from '../../src/hotkey.ts'
 import { createActivate, deactivate, findWorkspace, type WorkerDeps } from '../../src/worker.ts'
 import type { PadPress } from '../../src/pad.ts'
+import { statusLine } from '../../panel/phase.ts'
 
 /** The worker is ready before the bot list is (it loads in the background): wait for the list, as a person would. */
 const mount = async (...args: Parameters<typeof mountRaw>) => {
@@ -25,6 +27,7 @@ type Extra = { items?: unknown[]; avatar?: WorkerDeps['avatar']; pad?: WorkerDep
 function setup(hotkey?: WorkerDeps['hotkey'], stt?: WorkerDeps['stt'], more: Extra | WorkerDeps['pad'] = {}) {
   const extra: Extra = typeof more === 'function' ? { pad: more } : more
   const calls: string[][] = []
+  const chats = new FakeChats()
   const spoken: string[] = []
   const stops = { count: 0 }
   let sends = 0
@@ -41,10 +44,12 @@ function setup(hotkey?: WorkerDeps['hotkey'], stt?: WorkerDeps['stt'], more: Ext
       if (sendGate) await sendGate
       return ok({ messageId: `msg_${++sends}` })
     }
+    if (verb === 'bot chats') return ok({ chats: [homeOf(args[args.indexOf('--bot') + 1])] })
+    if (verb === 'agent send' && sendGate) await sendGate
     if (verb === 'orchestration check') {
       return new Promise((resolve) => options.signal?.addEventListener('abort', () => resolve(ok({ messages: [] }))))
     }
-    return ok({})
+    return chats.run(args, options) ?? ok({})
   }
   const main = {
     default: createActivate(() => ({
@@ -87,7 +92,7 @@ function setup(hotkey?: WorkerDeps['hotkey'], stt?: WorkerDeps['stt'], more: Ext
 
 type SendResult = { outcome: SendOutcome; state: WalkieState }
 
-test('panel requests and commands reach the core; state goes to panels and the status bar', async () => {
+test('panel requests and commands reach the core; state goes to panels', async () => {
   const t = setup()
   const worker = await mount(t.main, { host: t.host })
   let state = (await worker.request('state.get')) as WalkieState
@@ -101,11 +106,34 @@ test('panel requests and commands reach the core; state goes to panels and the s
   const sent = (await worker.request('send', { text: 'Hola Orion', revision: 1 })) as SendResult
   assert.equal(sent.outcome, 'sent')
   assert.equal(sent.state.status, 'waiting')
-  const bar = t.host.callsOf('statusBar.update').at(-1) as { text: string; tone: string }
-  assert.deepEqual([bar.text, bar.tone], ['Orion · waiting', 'accent'])
+  assert.equal(statusLine(sent.state, false, 'en'), 'Orion is thinking', 'the panel says it')
   assert.equal(await worker.command('toggleAutoRead'), 'Auto-read off')
   assert.equal(t.host.data().settings.autoRead, false)
   assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('the status bar item that keeps the worker running is hidden on start, and nothing shows or changes it', async () => {
+  const t = setup()
+  const worker = await mount(t.main, { host: t.host })
+  const hidden = [{ id: 'keep-alive', visible: false }]
+  assert.equal(t.host.calls[0]?.method, 'statusBar.update', 'the first thing it asks Orca')
+  assert.deepEqual(t.host.callsOf('statusBar.update'), hidden)
+  await worker.request('ui.locale', { locale: 'es-AR' })
+  await worker.request('send', { text: 'Hola Orion', revision: 1 })
+  for (const id of ['talk', 'send', 'listen', 'cancel', 'previousBot', 'nextBot', 'toggleAutoRead']) await worker.command(id)
+  await new Promise((r) => setTimeout(r, 310))
+  await worker.request('bot.step', { delta: 1 })
+  assert.deepEqual(t.host.callsOf('statusBar.update'), hidden)
+  await worker.deactivate()
+})
+
+test('a status bar item that cannot be hidden is logged and the plugin goes on', async () => {
+  const t = setup()
+  const host = mockHost({ settings: { volume: 15 }, results: { 'statusBar.update': () => { throw hostError('unavailable', 'this Orca has no status bar') } } })
+  const worker = await mount(t.main, { host })
+  assert.ok(worker.logs.some((line) => /status bar item not hidden: .*no status bar/.test(line)), worker.logs.join('\n'))
+  assert.equal(((await worker.request('state.get')) as WalkieState).selected, 'Orion')
   await worker.deactivate()
 })
 
@@ -543,6 +571,7 @@ const needsYou = (over: Record<string, unknown> = {}) => ({
 test('Cross (send) with a bot question and an empty box accepts the marked option; with words in the box it answers with them', async () => {
   const t = setup(undefined, undefined, { items: [needsYou()] })
   const worker = await mount(t.main, { host: t.host })
+  await worker.request('ui.visible', { visible: true })
   assert.equal(((await worker.request('state.get')) as WalkieState).ask?.item, 7)
   assert.equal(await worker.command('send'), "Answered Orion's question.")
   const send = t.calls.find((c) => c[1] === 'send')!
@@ -553,6 +582,7 @@ test('Cross (send) with a bot question and an empty box accepts the marked optio
   // Words in the box win over the marked option: they answer the question, in its chat, with its context.
   const u = setup(undefined, undefined, { items: [needsYou()] })
   const w2 = await mount(u.main, { host: u.host })
+  await w2.request('ui.visible', { visible: true })
   await w2.request('draft.set', { text: 'Mejor la verde', revision: 1 })
   await w2.command('send')
   const sent = u.calls.find((c) => c[1] === 'send')!
@@ -606,6 +636,7 @@ test('review 3: a Cross while the recording is being transcribed does not answer
   const f = fakeStt('Mejor la verde.', new Promise<void>((r) => (open = r)))
   const t = setup(undefined, f.stt, { items: [needsYou()] })
   const worker = await mount(t.main, { host: t.host })
+  await worker.request('ui.visible', { visible: true })
   await worker.command('talk')
   await new Promise((r) => setTimeout(r, 310))
   const finishing = worker.command('talk') // Square again: stop, transcribe, send
@@ -662,6 +693,7 @@ test('the controller says "accepted" when Cross answers a bot\'s question', asyn
     })
   })
   const worker = await mount(t.main, { host: t.host })
+  await worker.request('ui.visible', { visible: true })
   assert.equal(await worker.command('send'), "Answered Orion's question.")
   assert.ok(feedback.includes('accepted'), feedback.join(','))
   await worker.deactivate()
@@ -870,7 +902,7 @@ test('0.5.1 pad: the vibration strength setting reaches the controller (default 
   }
 })
 
-test('1.0.2 language: the panel reports Orca\'s language; the status bar, the command answers and the state follow it, and the setting forces one', async () => {
+test('1.0.2 language: the panel reports Orca\'s language; the command answers and the state follow it, and the setting forces one', async () => {
   const t = setup()
   const worker = await mount(t.main, { host: t.host })
   let state = (await worker.request('state.get')) as WalkieState
@@ -878,12 +910,9 @@ test('1.0.2 language: the panel reports Orca\'s language; the status bar, the co
   state = (await worker.request('ui.locale', { locale: 'es-AR' })) as WalkieState
   assert.equal(state.lang, 'es')
   assert.equal(t.host.data().storage.locale, 'es-AR')
-  const bar = t.host.callsOf('statusBar.update').at(-1) as { text: string; tooltip: string }
-  assert.match(bar.tooltip, /^Walkie Talkie for Orca: .*Tocá para hablar\.$/)
   await worker.request('draft.set', { text: 'Hola', revision: 1 })
   await worker.request('send', { text: 'Hola', revision: 1 })
-  const waiting = t.host.callsOf('statusBar.update').at(-1) as { text: string }
-  assert.equal(waiting.text, 'Orion · esperando')
+  assert.equal(((await worker.request('state.get')) as WalkieState).detail, 'Esperando a Orion…')
   assert.equal(await worker.command('toggleAutoRead'), 'Lectura automática desactivada')
   assert.match(String(await worker.command('cancel')), /^Walkie Talkie for Orca: (nada|no hay)/i)
   await worker.deactivate()
@@ -1185,6 +1214,7 @@ test('1.2.0 D-pad: with no question open it does nothing, and the panel requests
 
   const u = setup(undefined, undefined, { items: [twoQuestions()] })
   const w2 = await mount(u.main, { host: u.host })
+  await w2.request('ui.visible', { visible: true })
   const ask = async () => ((await w2.request('state.get')) as WalkieState).ask!
   assert.equal(((await w2.request('ask.move', { direction: 'right' })) as WalkieState).ask!.current, 1)
   assert.equal(((await w2.request('ask.goto', { index: 0 })) as WalkieState).ask!.current, 0)
@@ -1203,6 +1233,7 @@ test('1.2.0 D-pad: with no question open it does nothing, and the panel requests
 test('1.2.0: Triangle confirms the ticked options of a multiple question instead of reading the answer again', async () => {
   const t = setup(undefined, undefined, { items: [twoQuestions()] })
   const worker = await mount(t.main, { host: t.host })
+  await worker.request('ui.visible', { visible: true })
   await worker.request('ask.choose', { index: 0, label: 'No' }) // first question: picked, on to the multiple one
   await worker.request('ask.choose', { index: 1, label: 'Blog' })
   assert.equal(t.sends(), 0)

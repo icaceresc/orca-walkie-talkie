@@ -17,7 +17,8 @@ Windows · local Whisper · optional DualSense</p>
 
 Walkie Talkie for Orca is a plugin for [Orca](https://orca.dev). It puts a walkie-talkie for your Bots in the
 right sidebar: the microphone records, Whisper turns your voice into text on your own PC, the text
-goes to the bot you picked, and the answer is read aloud in the bot's own voice.
+goes to the bot you picked as a message in its chat, and the answer is read aloud in the bot's own
+voice. The panel shows what the bot wrote there, word for word.
 
 ## The cycle
 
@@ -27,9 +28,12 @@ goes to the bot you picked, and the answer is read aloud in the bot's own voice.
    Whatever a bot was reading is cut at that instant.
 3. **Send** (Square again): the recording becomes text and goes to the bot. Cross also sends words
    already in the box. Triangle while recording stops and keeps the text without sending.
-4. **Circle** always names what it does right now: *Descartar* while recording, *Borrar* with an
-   unsent message, *Callar* while an answer is read. With nothing to do it is dimmed.
-5. **Listen**: the answer is read aloud when it arrives (Auto-read), or again on demand.
+4. **Circle** always names what it does right now: *Discard* while recording, *Silence* while an
+   answer is read, *Delete* with an unsent message. With nothing to do it is dimmed.
+5. **Listen**: the answer is read aloud when it arrives (Auto-read), whole, or again on demand:
+   Triangle silences it, and again starts it over. The panel sets the speed. On screen there is
+   always the last text of the chat you are on, whole and with its format, also if you never spoke
+   to it from here. Changing bot or chat shows it without reading it aloud.
 6. **Answer a bot's question with the D-pad and Cross.** When a bot asks you something in Orca,
    the panel shows the options and reads the question aloud (with Auto-read on). The recommended
    option starts highlighted. **Up / down** move between the options, **left / right** change to
@@ -38,8 +42,9 @@ goes to the bot you picked, and the answer is read aloud in the bot's own voice.
    several options, Cross ticks and unticks and **Triangle** confirms the ticked set. If no option
    is marked as recommended, Cross asks you to move first: nothing is chosen blind.
    **Square** answers the question on screen by voice: whatever you say goes as the answer to that
-   question, in the chat where it was asked. The bot receives the answer as a message in that chat;
-   Orca keeps the item in *Needs you* until the bot itself moves it (no command was found for a plugin
+   question, in the chat where it was asked. **Circle held** for 0.6 seconds says no. Only the
+   question on screen can be answered: with the panel closed no press answers anything. The bot receives the answer as a message in that chat, and what
+   it writes there is what you see and hear; Orca keeps the item in *Needs you* until the bot itself moves it (no command was found for a plugin
    to answer the card as the owner does with its quick replies).
 
 The panel shows one step at a time (Escuchando, Transcribiendo, Pensando, Hablando) with one colour
@@ -55,9 +60,27 @@ are read in Spanish or English, whichever language they are written in.
 | △ Triangle | stop, keep the text | listen to the answer again / stop reading; confirm the ticked options of a multiple question |
 | D-pad ↑ ↓ | nothing | move between a question's options (only with the panel open) |
 | D-pad ← → | nothing | change question (only with the panel open) |
-| ○ Circle | throw the audio away | delete the words in the box / stop reading |
+| ○ Circle | throw the audio away | stop reading / delete the words in the box |
+| ○ Circle, held 0.6 s | throw the audio away | say no to the question on screen |
+| Options, held 0.6 s | stop the agent | stop the agent; the one of a chat is asked to stop |
 | L1 / R1 | previous / next bot | previous / next bot |
+| L2 / R2 | nothing | previous / next chat of the bot (only with the panel open) |
 | Touchpad | open / close the panel | open / close the panel (from any window) |
+
+**Stopping an agent.** Orca lets a plugin interrupt an agent that runs in a terminal, not the chat of
+a bot. The agent of a chat is asked to: if Orca shows it working, it gets a short message, in the language
+of the chat, to stop and wait. The panel says "I asked it to stop", and that it stopped only when Orca shows
+it. If it goes on for two minutes the panel says that too: use the Stop button of that chat in Orca.
+
+**Who your words are for.** The bot, the chat and the question are fixed when you start to talk (or type) and stay with
+those words until they are sent or deleted: L1 / R1 while you talk changes what you see, not who hears it. When the
+box holds words for something other than what is on screen, a line over it says who they are for, and a button there
+makes them for what you see. If the question or the chat closed, nothing is sent and the panel says so. While another
+question is on screen those words wait aside and Cross answers the question. With no question on screen, the Cross
+after that notice sends them to the same bot as a message; a restart, or another bot, chat or question, makes the panel
+tell you again first. A message that could not be sent comes back to the box, and for 0.6 seconds no press sends or
+deletes it. If Orca did not confirm it, the plugin looks for it in the bot's chat: if it is there, its answer is
+waited for; if it is not, you can send it again. While Orca cannot tell, the panel says so and it does not go out again.
 
 Conditions: all the buttons except the touchpad act only while Orca is in front (L1 and R1 too). Pressing the touchpad while recording stops the recording and keeps what was heard in the message box. The touchpad needs
 the open/close key (F13 or the free one the panel names) to be registered. Cross answers a bot's
@@ -65,17 +88,20 @@ question only when the answer can be sent to the chat where it was asked. The D-
 while the panel is closed (or hidden), so it never gets in the way in a game; with the panel open
 it acts like the other buttons.
 
-### While the overlay is open, the game does not hear the controller
+### The controller and the game behind the overlay
 
-With the overlay open over a game, a button pressed on the panel would also reach the game. So,
-only while the overlay is open, the plugin hides DSX's virtual Xbox 360 pad from the game with
+**A game that already had the controller open keeps hearing the buttons while the overlay is open:
+pause it first.** An optional setting hides the controller only from programs that open it meanwhile.
+
+With the overlay open over a game, a button pressed on the panel would also reach the game. With
+the setting on, and only while the overlay is open, the plugin hides DSX's virtual Xbox 360 pad with
 [HidHide](https://github.com/nefarius/HidHide), and shows it again when the overlay closes (also at
 the next start, if Orca was closed in between). Nothing is changed for good in DSX or HidHide.
 Limits: it needs HidHide installed with its hiding switched on (otherwise it does nothing and the
 game keeps the controller). Tried live with a program that is not in HidHide's list: one that opens
 the pad while the overlay is open finds no controller, and gets it back when the overlay closes; but
 a program that already had the pad open before the overlay opened keeps reading it (Windows keeps
-its open handle), so a game that is already running may still hear the buttons. A pad that does not
+its open handle), so a game that is already running still hears the buttons. A pad that does not
 go through DSX's virtual pad is not hidden, and neither is a real Xbox controller (it has the same
 vendor and product ids, so the plugin asks Windows whether each pad hangs off DSX's virtual USB hub
 and hides only the ones that do). It is **off by default**: the setting **Controller while the
@@ -84,7 +110,7 @@ overlay is open** turns it on.
 ## Requirements
 
 - **Windows 10 or 11** with Windows PowerShell 5.1 (built in).
-- **Orca 1.4.282 or newer** (desktop app) with at least one Orca Bot.
+- **Orca 1.4.311 or newer** (desktop app) with at least one Orca Bot.
 - **Python 3.10 or newer**, for the local engines (see Install).
 - **Whisper, local**: large-v3-turbo through [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
   about 1.6 GB. It runs on an NVIDIA GPU with 6 GB or more, or on the CPU. With it, your voice is
@@ -113,7 +139,7 @@ The scripts below (local engines, DualSense helper) are not part of what the cat
 them from a clone of this repository (the command above), whichever way you installed the plugin.
 
 Approve what it prints. It asks for its own storage and settings, `workspace:read` to open its
-reply mailbox in the workspace in front, and `workspace:write` to hide the right sidebar when the
+reply mailbox (only for a bot or a question with no open chat) in the workspace in front, and `workspace:write` to hide the right sidebar when the
 open/close key closes the panel. Open the **Walkie Talkie for Orca** panel (bot icon) in the right sidebar.
 
 Then, once, install the local engines (Whisper and the offline voice):
@@ -205,27 +231,36 @@ front again.
 
 Settings → Plugins → Walkie Talkie for Orca.
 
-- **Interface language**: the panel, the status bar and the plugin's own messages follow Orca's
+- **Interface language**: the panel and the plugin's own messages follow Orca's
   language (English, or Spanish for any Spanish locale); this setting forces English or Spanish.
   Command titles and this settings page are always in English: Orca has no translations for a
   plugin's own manifest.
 - **Open key with another app in front**: the overlay over it (default) or bring Orca forward.
 - **Where messages land**: the bot's Home Chat (default) or one dedicated Walkie chat per bot.
-- **Read answers aloud automatically**, and **Tell the bot its answer will be read aloud** (one
-  short line asking for a short, plain answer).
+- **Read answers aloud automatically**.
 - **How your words are captured**: local Whisper (default) or Windows voice typing. **Language you
   speak**: Spanish or English automatically, or one of them.
 - **Voice engine**: Edge neural voices (default) or Windows voices. **Speaking rate**, **Volume**.
 - **A voice per bot**: pick it in the panel under the bot's name; there are fourteen Spanish
   voices, each paired with an English one of the same gender.
+- **The picture of a bot on a paired server** is not on this computer: put a copy in
+  `%LOCALAPPDATA%\walkie\avatars\<name>@<server>.png` (also jpg or webp).
 - **DualSense feedback** and **vibration strength**.
 
 ## How it works
 
-Orca's plugin API has no bot methods, so the worker drives the `orca` CLI (`orca bot list`,
-`orca orchestration send --to bot:<name>`). Answers come back by mail to a small terminal tab
-titled "Walkie Talkie for Orca", opened while an answer is pending and closed 30 s after the last one; keep it
-open while you wait. A PowerShell helper plays the audio, another owns the global keys, and a
+Orca's plugin API has no bot methods, so the worker drives the `orca` CLI. What you say or write goes
+into the bot's chat as a message of yours (`orca agent send`), with nothing added; `orca agent wait`
+says when its turn ends and `orca agent read` gives what it wrote. For one hour after an answer the
+chat is looked at again, because a bot may say "on it" first and write the result later.
+
+Your answer to a bot's question goes the same way, to the chat that asked it. Two things still go by mail
+(`orca orchestration send`): the first message to a bot that has no chat yet, and the answer to a question
+whose chat is closed or that Orca does not list. For those a small terminal tab titled "Walkie Talkie for Orca"
+opens, and stays up to one hour after the last reply; keep it open while you wait.
+
+Orca gives a plugin the newest part of a chat only. If the last text of a chat is further back, behind a
+very long run of tools, the panel says it could not read it: it is in its chat. A PowerShell helper plays the audio, another owns the global keys, and a
 Python process records the microphone and runs Whisper (unloaded after 10 minutes idle). The cycle
 logic (`src/core.ts`) has no Orca imports.
 

@@ -110,6 +110,33 @@ test('a hotkey another program owns is reported once and the helper is not resta
   assert.equal(t.h.running, false)
 })
 
+test('with no window of Orca yet (it starts, or started in the tray) it looks again until there is one, and the keys work', async () => {
+  const t = hotkey({ windowMs: 1 })
+  t.h.start()
+  for (let i = 0; i < 2; i++) {
+    t.helpers[i].say({ event: 'ready', registered: false, keys: {}, missing: [], orca: 0, message: "Orca's window was not found" })
+    assert.equal(t.helpers[i].killed, true)
+    await new Promise((r) => setTimeout(r, 40))
+  }
+  assert.equal(t.helpers.length, 3)
+  t.helpers[2].say({ event: 'ready', registered: true, keys: ALL, missing: [], orca: 7 })
+  assert.deepEqual(t.unavailable, [])
+  t.helpers[2].say({ event: 'hotkey', action: 'open', foreground: '0', orcaFront: false })
+  assert.deepEqual(t.presses, [{ action: 'open', foreground: '0', orcaFront: false }])
+  // Stopped while it waits: it does not come back.
+  const u = hotkey({ windowMs: 1 })
+  u.h.start()
+  u.helpers[0].say({ event: 'ready', registered: false, orca: 0, message: 'x' })
+  u.h.dispose()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(u.helpers.length, 1)
+})
+
+test('a window that was just minimized is not in front: the layer opens over the desktop, it does not bring Orca back', () => {
+  const at = HOTKEY_SCRIPT.indexOf('if (IsIconic(fg)) fg = IntPtr.Zero;')
+  assert.ok(at > 0 && at < HOTKEY_SCRIPT.indexOf('bool orcaFront ='))
+})
+
 test('a helper that dies is restarted a few times; dispose stops it for good', async () => {
   const t = hotkey({ maxRestarts: 2 })
   t.h.start()

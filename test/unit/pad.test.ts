@@ -82,9 +82,12 @@ test('each button bit, USB and both Bluetooth reports', () => {
   }
 })
 
-test('d-pad, L2/R2, options, PS and mic are not buttons of the plugin', () => {
-  // Hat 0 (up), L2|R2|create|options|L3|R3, PS|mute.
-  assert.deepEqual([...parseButtons(usb(0x08, 0xfc, 0x05), 'usb')!], [])
+test('L2, R2, Create and Options are read; the stick buttons, PS and mic are not buttons of the plugin', () => {
+  assert.deepEqual([...parseButtons(usb(0x08, 0x04), 'usb')!], ['l2'])
+  assert.deepEqual([...parseButtons(btFull(0x08, 0x08), 'bt')!], ['r2'])
+  assert.deepEqual([...parseButtons(btSimple(0x08, 0x30), 'bt')!], ['create', 'options'])
+  // L3|R3, PS|mute.
+  assert.deepEqual([...parseButtons(usb(0x08, 0xc0, 0x05), 'usb')!], [])
   // Simple Bluetooth report: the counter in byte 7's high bits is not a button.
   assert.deepEqual([...parseButtons(btSimple(0x08, 0, 0xfc), 'bt')!], [])
 })
@@ -454,6 +457,25 @@ test('buttons already held when the controller connects are not presses (the bas
   h.say({ event: 'pad', connected: true, conn: 2, transport: 'usb', inLen: 64, outLen: 48 })
   sample(usb(0x88))
   assert.deepEqual(presses.map((x: PadPress) => x.button), ['cross'])
+  p.dispose()
+})
+
+test('a button coming up is told, and so is the controller going away or its helper dying', () => {
+  const { p, helpers } = pad()
+  const told: string[] = []
+  p.onPress((press) => told.push(`down ${press.button}`))
+  p.onRelease((button) => told.push(`up ${button}`))
+  p.onConnection((connected) => told.push(connected ? 'connected' : 'gone'))
+  p.start()
+  const h = helpers[0]
+  connectUsb(h)
+  const sample = (bytes: Uint8Array) => h.say({ event: 'input', conn: 1, hex: bytesToHex(bytes.subarray(0, 16)), foreground: '9', orcaFront: true })
+  sample(usb())
+  sample(usb(0x48))
+  sample(usb(0x08, 0x20))
+  h.say({ event: 'pad', connected: false, message: 'not connected' })
+  h.say({ event: 'pad', connected: false, message: 'still not connected' })
+  assert.deepEqual(told, ['connected', 'down circle', 'down options', 'up circle', 'gone'])
   p.dispose()
 })
 

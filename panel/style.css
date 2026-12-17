@@ -1176,6 +1176,25 @@ main[data-asking='true'] .answer {
   color: var(--fg);
   transition: border-color 220ms ease;
 }
+/* The bot's text with its format: the first and last blocks sit at the edges of the box. */
+.answer > * { margin: 0 0 0.6em; }
+.answer > :last-child { margin-bottom: 0; }
+.answer :is(li, blockquote) > * { margin: 0; }
+.answer :is(h1, h2, h3, h4, h5, h6) { margin-top: 0.5em; font-size: 1.08em; font-weight: 650; line-height: 1.3; }
+.answer :is(h1, h2) { font-size: 1.18em; }
+.answer > :first-child { margin-top: 0; }
+.answer :is(ul, ol) { padding-left: 1.5em; white-space: normal; }
+.answer li { margin: 0.15em 0; }
+.answer li > p { white-space: pre-wrap; }
+.answer :is(code, pre) { font-family: ui-monospace, Consolas, monospace; font-size: 0.88em; background: rgba(255, 255, 255, 0.08); border-radius: 6px; }
+.answer code { padding: 0.1em 0.35em; }
+.answer pre { padding: 0.6em 0.8em; overflow-x: auto; overflow-wrap: normal; white-space: pre; }
+.answer blockquote { padding-left: 0.8em; border-left: 3px solid var(--glass-line); color: var(--fg-soft); }
+.answer hr { border: 0; border-top: 1px solid var(--glass-line); }
+.answer table { display: block; overflow-x: auto; border-collapse: collapse; white-space: normal; }
+.answer :is(th, td) { padding: 0.25em 0.7em; border: 1px solid var(--glass-line); text-align: left; overflow-wrap: normal; }
+/* Where a link goes is part of what the bot said. */
+.answer u[title]::after { content: ' (' attr(title) ')'; display: inline; color: var(--muted); font-size: 0.82em; }
 .answer:empty::before {
   content: attr(data-empty);
   color: var(--muted);
@@ -1807,9 +1826,11 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
   .status-hint { font-size: 10.5px; padding: 0 2px; }
   .answer { font-size: 15.5px; padding: 10px 11px; }
   textarea { font-size: 14px; min-height: 42px; padding: 8px 10px; }
-  .pad button { min-height: 40px; padding: 5px 6px; font-size: 12.5px; gap: 5px; }
   .glyph { min-width: 22px; height: 22px; }
   .hints { font-size: 11px; gap: 4px 8px; }
+  /* The sidebar's usual width: the name of a button takes two lines rather than being cut. */
+  .pad button { min-height: 40px; padding: 4px 3px; gap: 4px; font-size: 12px; letter-spacing: 0; }
+  .pad button > span:last-child { white-space: normal; line-height: 1.1; }
 }
 
 @media (max-height: 660px) {
@@ -1904,3 +1925,89 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
   user-select: none;
   z-index: 1;
 }
+
+/* The chat of the bot the next message goes to (L2 / R2 change it). */
+.chat-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--fg-soft);
+}
+.chat-row[hidden] { display: none; }
+.chat-row #chat-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-row .ask-step { width: auto; padding: 0 4px; flex: none; }
+
+/* On the box's lower edge, so it takes no height of its own. */
+.compose { position: relative; }
+.mic {
+  position: absolute;
+  right: 14px;
+  bottom: -5px;
+  max-width: 80%;
+  margin: 0;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #0a0d18;
+  font-size: 11px;
+  line-height: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.speed {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--fg-soft);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.speed:hover { background: rgba(255, 255, 255, 0.14); }
+
+/* The button map, in the answer's place while there is none (or when asked for with "?"). */
+.guide {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  overflow-y: auto;
+  display: grid;
+  /* Two columns only where each one holds a button and its words. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 6px 10px;
+  align-content: safe center;
+  font-size: 12.5px;
+  line-height: 1.25;
+  color: var(--fg-soft);
+}
+.guide[hidden], .answer[hidden] { display: none; }
+.guide li { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 6px; align-items: baseline; }
+.guide .hint-glyph { text-align: center; font-weight: 650; white-space: nowrap; }
+@media (max-width: 295px) {
+  .guide { gap: 4px 8px; padding: 0; font-size: 11.5px; line-height: 1.2; }
+  .guide li { grid-template-columns: 44px minmax(0, 1fr); gap: 4px; }
+}
+
+/* Who the words in the box are for, when it is not what is on screen. */
+.draft-for {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: #ffd79a;
+}
+.draft-for[hidden], .draft-for [hidden] { display: none; }

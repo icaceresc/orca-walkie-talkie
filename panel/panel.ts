@@ -2,11 +2,12 @@
 // that follows the voice while Windows voice typing listens, the answer in large text, the
 // message box voice typing types into, PlayStation-style hints and short sounds. All work goes
 // to the worker through `orca.plugin.request`; no network.
-import type { WalkieState, SendOutcome } from '../src/protocol.ts'
+import type { BotView, WalkieState, SendOutcome } from '../src/protocol.ts'
 import { actionFor, type PanelAction } from './keys.ts'
+import { markdown, show } from './markdown.ts'
 import { chime, hueFor, hueOfHex, initialOf, MicMeter, scalePicture } from './look.ts'
 import { langOfLocale, t, voiceLabel, type Lang, type MessageKey } from './i18n.ts'
-import { guideFor, hintFor, phaseOf, STEPS, statusLine, stepStates, type EnginePhase, type Phase } from './phase.ts'
+import { draftForLine, guideFor, hintFor, phaseOf, STEPS, statusLine, stepStates, type EnginePhase, type Phase } from './phase.ts'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -31,9 +32,14 @@ const countEl = $('count')
 const box = $<HTMLTextAreaElement>('draft')
 const statusEl = $('status')
 const answerEl = $('answer')
+/** The answer on screen, as the bot wrote it. */
+let shownAnswer = ''
 const autoRead = $<HTMLInputElement>('autoread')
 const notice = $('notice')
 const noticeText = $('notice-text')
+const draftForEl = $('draft-for')
+const draftForText = $('draft-for-text')
+const draftHere = $('draft-here')
 const buttons = {
   prev: $<HTMLButtonElement>('prev'),
   next: $<HTMLButtonElement>('next'),
@@ -50,8 +56,15 @@ const prevMedal = $('prev-medal')
 const nextMedal = $('next-medal')
 const talkLabel = $('talk-label')
 const voiceSelect = $<HTMLSelectElement>('voice')
+const guideEl = $('guide')
+const guideToggle = $<HTMLButtonElement>('guide-toggle')
+const micEl = $('mic')
+const speed = $<HTMLButtonElement>('speed')
+const chatRow = $('chat')
+const chatTitle = $('chat-title')
 const askBox = $('ask')
 const askBot = $('ask-bot')
+const askPending = $('ask-pending')
 const askContext = $('ask-context')
 const askDecisions = $('ask-decisions')
 const askHint = $('ask-hint')
@@ -71,6 +84,9 @@ const GLYPH_SQUARE =
 const GLYPH_TRIANGLE =
   '<span class="glyph triangle mini" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M8 3.2l5 8.8H3z"/></svg></span>'
 
+const GLYPH_CIRCLE =
+  '<span class="glyph circle mini" aria-hidden="true"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="8" cy="8" r="4.6"/></svg></span>'
+
 /** A bot's Orca picture (scaled small) and color; `null` image: it has none, the initial is shown. */
 type Portrait = { color: string | null; image: string | null }
 const portraits = new Map<string, Portrait>()
@@ -78,6 +94,7 @@ const loading = new Set<string>()
 
 /** Asks the worker for a bot's picture once; repaints when it arrives. */
 function loadPortrait(name: string): void {
+  // `name` is the bot's key here and in hueOf.
   if (portraits.has(name) || loading.has(name)) return
   loading.add(name)
   void (async () => {
@@ -103,6 +120,10 @@ let lastStatus = ''
 /** The draft the worker last knew from this panel, and the panel's edit counter. */
 let synced = ''
 let revision = 0
+/** When the person last typed, and whether a message came to the box that is not shown yet. */
+let typedAt = 0
+let unseen = false
+const TYPING_MS = 1_500
 let lastFocusAt = 0
 /** A local message that stays until the next action (e.g. the box could not take focus). */
 let hint: string | null = null
@@ -124,23 +145,26 @@ function updateGuide(): void {
   const input = {
     phase,
     hasText: Boolean(box.value.trim()),
-    hasAnswer: Boolean(state?.answer),
+    aside: Boolean(state?.draftFor?.aside),
+    // A chat still being read, or that could not be, has something for Triangle too.
+    hasAnswer: Boolean(state?.answer || state?.reading || state?.unread),
+    canRetry: Boolean(state?.ask?.decisions.every((d) => d.picked)),
     speaking: Boolean(state?.speaking),
     canAccept: Boolean(state?.ask?.canAccept),
     askMulti: Boolean(state?.ask?.decisions[state.ask.current]?.multi),
     askTicked: state?.ask?.decisions[state.ask.current]?.ticked.length ?? 0
   }
   const guide = guideFor(input, lang)
-  const accepting = Boolean(state?.ask && !input.hasText && !listening)
+  const accepting = Boolean(state?.ask && (!input.hasText || input.aside) && !listening)
   buttons.send.dataset.accept = accepting ? 'true' : 'false'
   talkLabel.textContent = guide.talk ?? t(lang, 'verb.talk')
   sendLabel.textContent = guide.send ?? t(lang, 'verb.send')
   listenLabel.textContent = guide.listen ?? t(lang, 'verb.listen')
-  // The Circle button names the one thing it does now; with nothing to do it says nothing and is off.
-  cancelLabel.textContent = guide.cancel ?? ''
+  // The Circle button names the one thing it does now; with nothing to do it is off, like Triangle.
+  cancelLabel.textContent = guide.cancel ?? t(lang, 'verb.cancel')
   hintCircleText.textContent = guide.cancel ? guide.cancel.toLowerCase() : ''
   hintCircle.style.visibility = guide.cancel ? 'visible' : 'hidden'
-  askHint.dataset.draft = input.hasText ? 'true' : 'false'
+  askHint.dataset.draft = input.hasText && !input.aside ? 'true' : 'false'
   // A button with nothing to do is off; the guide decides, so the label and the button never disagree.
   buttons.listen.disabled = !guide.listen
   buttons.cancel.disabled = !guide.cancel
@@ -175,13 +199,13 @@ function setHint(text: string): void {
 function render(next: WalkieState): void {
   app.removeAttribute('aria-busy')
   const bots = next.bots
-  const index = bots.findIndex((b) => b.name === next.selected)
+  const index = bots.findIndex((b) => b.key === next.selected)
   const bot = index >= 0 ? bots[index] : null
   const previous = state
   state = next
   if (next.lang && next.lang !== lang) lang = next.lang
   paintStatic()
-  const prevIndex = previous ? previous.bots.findIndex((b) => b.name === previous.selected) : -1
+  const prevIndex = previous ? previous.bots.findIndex((b) => b.key === previous.selected) : -1
   if (previous && bot && previous.selected !== next.selected && prevIndex >= 0) {
     const forward = index === (prevIndex + 1) % bots.length
     hero.classList.remove('swap-next', 'swap-prev')
@@ -191,13 +215,14 @@ function render(next: WalkieState): void {
   }
   // The neighbours are the ones the L1/R1 keys reach: paused bots are skipped, as in the core's step().
   const active = bots.filter((b) => !b.paused)
-  const at = active.findIndex((b) => b.name === next.selected)
+  const at = active.findIndex((b) => b.key === next.selected)
   const near = (d: number) => (!active.length ? null : at < 0 ? active[0] : active.length > 1 ? active[(((at + d) % active.length) + active.length) % active.length] : null)
   /** The medal shows the bot's Orca picture; its initial on a color until the picture is here (or if it has none). */
-  const paint = (el: HTMLElement, name: string | null, initial?: HTMLElement) => {
+  const paint = (el: HTMLElement, own: BotView | null, initial?: HTMLElement) => {
+    const name = own?.key ?? null
     const image = name ? portraits.get(name)?.image ?? null : null
     if (name) loadPortrait(name)
-    const letter = name ? initialOf(name) : ''
+    const letter = own ? initialOf(own.name) : ''
     if (initial) initial.textContent = image ? '' : name ? letter : '·'
     else el.textContent = image ? '' : letter
     el.style.setProperty('--h', String(name ? hueOf(name) : 220))
@@ -207,21 +232,29 @@ function render(next: WalkieState): void {
   }
   const prevBot = near(-1)
   const nextBot = near(1)
-  paint(prevMedal, prevBot?.name ?? null)
-  paint(nextMedal, nextBot?.name ?? null)
-  paint(medal, bot?.name ?? null, initialEl)
+  paint(prevMedal, prevBot)
+  paint(nextMedal, nextBot)
+  paint(medal, bot, initialEl)
   medal.style.visibility = 'visible'
   buttons.prev.dataset.asking = prevBot?.asking ? 'true' : 'false'
   buttons.next.dataset.asking = nextBot?.asking ? 'true' : 'false'
-  buttons.prev.dataset.waiting = prevBot && next.waitingFor.includes(prevBot.name) ? 'true' : 'false'
-  buttons.next.dataset.waiting = nextBot && next.waitingFor.includes(nextBot.name) ? 'true' : 'false'
-  document.documentElement.style.setProperty('--hue', String(bot ? hueOf(bot.name) : 220))
-  renderVoice(next, bot?.name ?? null)
+  buttons.prev.dataset.waiting = prevBot && next.waitingFor.includes(prevBot.key) ? 'true' : 'false'
+  buttons.next.dataset.waiting = nextBot && next.waitingFor.includes(nextBot.key) ? 'true' : 'false'
+  document.documentElement.style.setProperty('--hue', String(bot ? hueOf(bot.key) : 220))
+  renderVoice(next, bot?.key ?? null)
   renderAsk(next, bot?.name ?? null)
+  micEl.hidden = !next.mic
+  micEl.textContent = t(lang, 'panel.mic', { mic: next.mic })
+  speed.textContent = `${1 + next.rate / 100}×`
+  chatRow.hidden = !next.chat
+  if (next.chat) {
+    chatTitle.textContent = `${next.chat.title}${next.chat.total > 1 ? ` · ${next.chat.index + 1}/${next.chat.total}` : ''}`
+    chatTitle.title = next.chat.title
+  }
   nameEl.textContent = bot ? bot.name : t(lang, bots.length ? 'panel.pickBot' : 'panel.noBots')
   specialtyEl.textContent = bot ? bot.specialty : ''
   specialtyEl.title = bot ? bot.specialty : ''
-  countEl.textContent = bot ? `${index + 1} / ${bots.length}${bot.paused ? ` · ${t(lang, 'panel.paused')}` : ''}` : ''
+  countEl.textContent = bot ? `${index + 1} / ${bots.length}${bot.server ? ` · ${bot.server}` : ''}${bot.away ? ` · ${t(lang, 'panel.away')}` : ''}${bot.paused ? ` · ${t(lang, 'panel.paused')}` : ''}` : ''
   const canCycle = bots.filter((b) => !b.paused).length > 1
   buttons.prev.disabled = !canCycle
   buttons.next.disabled = !canCycle
@@ -229,8 +262,15 @@ function render(next: WalkieState): void {
   // The worker cleared or changed the draft (a send from a shortcut): follow it, unless the
   // person typed since.
   if (next.draft !== synced && box.value === synced) {
-    box.value = next.draft
-    synced = next.draft
+    // A message that comes back must not land under the fingers of someone typing: it shows when they pause.
+    if (next.draft && document.activeElement === box && Date.now() - typedAt < TYPING_MS) {
+      unseen = true
+      setTimeout(() => state && render(state), TYPING_MS)
+    } else {
+      box.value = next.draft
+      synced = next.draft
+      unseen = false
+    }
   }
   // Keep counting from the worker's revision (it outlives a panel reload): a revision is sent once.
   revision = Math.max(revision, next.revision)
@@ -247,14 +287,18 @@ function render(next: WalkieState): void {
     lastStatus = next.status
   }
   showStatus()
-  const answerText = next.answer ? readable(next.answer.text) : ''
-  if (answerEl.textContent !== answerText) {
-    answerEl.textContent = answerText
+  const answerText = next.answer?.text ?? ''
+  if (shownAnswer !== answerText) {
+    shownAnswer = answerText
+    answerEl.replaceChildren()
+    show(markdown(answerText), answerEl)
     answerEl.scrollTop = 0
   }
   if (next.answer && next.answer.at !== lastAnswerAt) {
-    // A new answer (not the one already shown when the panel loaded).
-    if (previous && previous.selected === next.selected) {
+    // An answer that arrived in the chat on screen, not what another chat already said.
+    if (next.answer.arrived && previous && previous.selected === next.selected && previous.chat?.id === next.chat?.id) {
+      // An answer that arrives is what matters now.
+      guideWanted = null
       chime('answer')
       answerEl.classList.remove('fresh')
       void answerEl.offsetWidth
@@ -262,10 +306,16 @@ function render(next: WalkieState): void {
     }
     lastAnswerAt = next.answer.at
   }
-  answerEl.dataset.empty = bot ? t(lang, 'panel.answerHere', { bot: bot.name }) : ''
+  showGuide()
+  answerEl.dataset.empty = !bot ? '' : next.reading ? t(lang, 'status.readingChat') : next.unread ? t(lang, 'panel.chatUnread') : t(lang, 'panel.answerHere', { bot: bot.name })
+  answerEl.setAttribute('aria-busy', String(next.reading))
   // Stop applies to anything being read: another bot's answer or a bot name too.
   updateCancel()
   autoRead.checked = next.autoRead
+  const forWhom = draftForLine(next.draftFor, next.draftsWaiting, lang, next.draftsWaitingFor)
+  draftForEl.hidden = !forWhom
+  draftForText.textContent = forWhom ?? ''
+  draftHere.hidden = !next.draftFor?.elsewhere || !next.draft.trim()
   notice.hidden = !next.notice
   noticeText.textContent = next.notice ?? ''
   if (next.focus && next.focus.at !== lastFocusAt) takeFocus(next.focus.at)
@@ -286,7 +336,7 @@ function renderVoice(s: WalkieState, bot: string | null): void {
       })
     )
   }
-  const own = s.bots.find((b) => b.name === bot)?.voice ?? ''
+  const own = s.bots.find((b) => b.key === bot)?.voice ?? ''
   if (document.activeElement !== voiceSelect && voiceSelect.value !== own) voiceSelect.value = own
   voiceSelect.disabled = !bot
 }
@@ -300,11 +350,12 @@ function renderAsk(s: WalkieState, bot: string | null): void {
     askShown = ''
     return
   }
-  const signature = JSON.stringify([bot, ask.eventId, ask.decisions, ask.current, ask.cursor, lang])
+  const signature = JSON.stringify([bot, ask.eventId, ask.decisions, ask.current, ask.cursor, ask.pending, lang])
   if (signature === askShown) return
   if (!askShown || !askShown.includes(ask.eventId)) chime('answer')
   askShown = signature
   askBot.textContent = bot
+  askPending.textContent = ask.pending > 1 ? ` · ${t(lang, 'panel.askPending', { total: String(ask.pending) })}` : ''
   askContext.textContent = ask.context
   askContext.hidden = !ask.context
   const total = ask.decisions.length
@@ -410,28 +461,19 @@ function renderAsk(s: WalkieState, bot: string | null): void {
     total > 1 || d.options.length > 1 ? `<span class="ask-hint-item">↕${total > 1 ? '↔' : ''} ${t(lang, 'panel.askMove')}</span>` : '',
     ask.canAccept ? `<span class="ask-hint-item accept">${GLYPH_CROSS} ${t(lang, chooseText)}</span>` : '',
     d.multi && d.ticked.length ? `<span class="ask-hint-item">${GLYPH_TRIANGLE} ${t(lang, 'panel.askConfirm')}</span>` : '',
-    `<span class="ask-hint-item">${GLYPH_SQUARE} ${t(lang, ask.canAccept ? 'panel.askSpeak' : 'panel.askSpeakOrTap')}</span>`
+    `<span class="ask-hint-item">${GLYPH_SQUARE} ${t(lang, ask.canAccept ? 'panel.askSpeak' : 'panel.askSpeakOrTap')}</span>`,
+    `<span class="ask-hint-item">${GLYPH_CIRCLE} ${t(lang, 'panel.askNo')}</span>`
   ].join('')
 }
 
 /** The status line: a local hint, else what the bot is doing. */
 function showStatus(): void {
   const s = state
-  const line = hint ?? phaseHint ?? (s ? statusLine(s, listening, lang) : '')
+  const line = hint ?? (listening && enginePhase === 'loading' ? t(lang, 'panel.loadingListening') : phaseHint) ?? (s ? statusLine(s, listening, lang) : '')
   statusEl.textContent = line
   statusEl.title = line
   const busy = !hint && !phaseHint && !!s && (s.status === 'sending' || s.status === 'waiting')
   statusEl.classList.toggle('dots', busy)
-}
-
-/** Markdown shown as calm text: emphasis and heading marks dropped, line breaks kept. */
-function readable(markdown: string): string {
-  return markdown
-    .replace(/^﻿/, '')
-    .replace(/(\*\*|__)(.+?)\1/g, '$2')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .trim()
 }
 
 async function call<T = WalkieState>(name: string, input?: unknown): Promise<T | null> {
@@ -452,7 +494,8 @@ async function call<T = WalkieState>(name: string, input?: unknown): Promise<T |
 function syncDraft(): void {
   if (box.value === synced) return
   synced = box.value
-  void call('draft.set', { text: box.value, revision: ++revision })
+  void call('draft.set', { text: box.value, revision: ++revision, ...(unseen ? { unseen } : {}) })
+  unseen = false
 }
 
 /**
@@ -548,7 +591,8 @@ async function run(action: PanelAction): Promise<void> {
       }
       // The box is the truth while the panel is in use: send exactly what it shows now.
       const text = box.value
-      if (!text.trim()) {
+      // Words that lost their destination are not for the question on screen: the press is the question's.
+      if (!text.trim() || (state?.draftFor?.aside && text === synced)) {
         // Nothing typed: Cross accepts the bot's marked option when it asked something.
         if (state?.ask) {
           await call('ask.accept', { eventId: state.ask.eventId })
@@ -559,9 +603,9 @@ async function run(action: PanelAction): Promise<void> {
         return
       }
       syncDraft()
-      const result = await call<{ outcome: SendOutcome; state: WalkieState }>('send', { text, revision })
-      if (result?.outcome === 'busy' || result?.outcome === 'already') {
-        hint = t(lang, result.outcome === 'busy' ? 'panel.stillSending' : 'panel.alreadySent')
+      const result = await call<{ outcome: SendOutcome; state: WalkieState }>('send', { text, revision, eventId: state?.ask?.eventId ?? null })
+      if (result?.outcome === 'busy' || result?.outcome === 'already' || result?.outcome === 'returned') {
+        hint = t(lang, result.outcome === 'busy' ? 'panel.stillSending' : result.outcome === 'already' ? 'panel.alreadySent' : 'panel.draftNew')
         showStatus()
       }
       // Sent (by this press or the shortcut of the same one): clear only what was sent; text typed
@@ -574,7 +618,7 @@ async function run(action: PanelAction): Promise<void> {
     }
     case 'listen':
       // A multiple question with options ticked: Triangle confirms them instead of reading again.
-      if (state?.ask && !box.value.trim() && !listening && state.ask.decisions[state.ask.current]?.multi && state.ask.decisions[state.ask.current].ticked.length) {
+      if (state?.ask && (!box.value.trim() || state.draftFor?.aside) && !listening && state.ask.decisions[state.ask.current]?.multi && state.ask.decisions[state.ask.current].ticked.length) {
         await call('ask.submit', { eventId: state.ask.eventId })
         return
       }
@@ -626,12 +670,15 @@ document.addEventListener('keydown', (e) => {
 })
 
 box.addEventListener('input', () => {
+  typedAt = Date.now()
   syncDraft()
   updateGuide()
   updateCancel()
 })
 buttons.prev.addEventListener('click', () => void run('previousBot'))
 buttons.next.addEventListener('click', () => void run('nextBot'))
+$('prev-chat').addEventListener('click', () => void call('chat.step', { delta: -1 }))
+$('next-chat').addEventListener('click', () => void call('chat.step', { delta: 1 }))
 buttons.talk.addEventListener('click', () => void run('talk'))
 buttons.send.addEventListener('click', () => void run('send'))
 buttons.listen.addEventListener('click', () => void run('listen'))
@@ -639,7 +686,22 @@ buttons.cancel.addEventListener('click', () => void run('cancel'))
 voiceSelect.addEventListener('change', () => {
   if (state?.selected) void call('voice.set', { bot: state.selected, voice: voiceSelect.value })
 })
+/** Opened or closed by hand; until then the guide shows while there is no answer or question to show. */
+let guideWanted: boolean | null = null
+function showGuide(): void {
+  const open = guideWanted ?? Boolean(state?.selected && !state.answer && !state.ask && !state.reading && !state.unread)
+  guideEl.hidden = !open
+  answerEl.hidden = open
+  guideToggle.setAttribute('aria-expanded', String(open))
+}
+guideToggle.addEventListener('click', () => {
+  guideWanted = guideEl.hidden
+  showGuide()
+})
+const SPEEDS = [0, 25, 50, 100]
+speed.addEventListener('click', () => void call('rate.set', { rate: SPEEDS.find((r) => r > (state?.rate ?? 0)) ?? SPEEDS[0] }))
 autoRead.addEventListener('change', () => void call('autoRead.set', { value: autoRead.checked }))
+draftHere.addEventListener('click', () => void call('draft.here'))
 $('notice-close').addEventListener('click', () => void call('notice.dismiss'))
 
 orca.plugin.on('state', (next) => render(next as WalkieState))
@@ -660,9 +722,8 @@ orca.plugin.on('partial', (payload) => {
   updateGuide()
 })
 const DONE_WORD = { discarded: 'panel.discarded', deleted: 'panel.deleted', stopped: 'panel.stopped' } as const
-orca.plugin.on('cancelled', (payload) => {
-  chime('cancel')
-  const said = t(lang, DONE_WORD[(payload as { what?: keyof typeof DONE_WORD }).what ?? 'discarded'] ?? 'panel.done')
+/** A word that shows for two seconds in the status line. */
+function flash(said: string): void {
   hint = said
   showStatus()
   setTimeout(() => {
@@ -671,6 +732,14 @@ orca.plugin.on('cancelled', (payload) => {
       showStatus()
     }
   }, 2000)
+}
+orca.plugin.on('cancelled', (payload) => {
+  chime('cancel')
+  flash(t(lang, DONE_WORD[(payload as { what?: keyof typeof DONE_WORD }).what ?? 'discarded'] ?? 'panel.done'))
+})
+orca.plugin.on('decided', () => {
+  chime('cancel')
+  flash(t(lang, 'panel.rejected'))
 })
 orca.plugin.on('phase', (payload) => setPhase((payload as { phase: string }).phase))
 orca.plugin.on('focus', (payload) => {
@@ -681,10 +750,24 @@ orca.plugin.on('focus', (payload) => {
   }
 })
 
-const VISIBLE_PING_MS = 2_000
-// Tell the worker whether the panel can be seen: the D-pad only moves on a question then.
-const reportVisible = () => void call('ui.visible', { visible: document.visibilityState === 'visible' })
+// The time a slow answer takes goes on counting between two states.
+setInterval(() => {
+  if (state?.status === 'waiting') showStatus()
+}, 5_000)
+
+const VISIBLE_PING_MS = 1_000
+/** The page has a place on screen: a hidden tab or a closed sidebar may keep it alive with no size. */
+let placed = true
+const seen = () => document.visibilityState === 'visible' && placed && innerWidth > 0 && innerHeight > 0
+// Tell the worker whether the panel can be seen: a press only answers a question then.
+const reportVisible = () => void call('ui.visible', { visible: seen() })
 document.addEventListener('visibilitychange', reportVisible)
+addEventListener('resize', reportVisible)
+addEventListener('pagehide', () => void call('ui.visible', { visible: false }))
+new IntersectionObserver((entries) => {
+  placed = entries[entries.length - 1]?.isIntersecting !== false
+  reportVisible()
+}).observe(document.documentElement)
 // A panel that was closed stops saying so: the worker takes a silence of a few seconds as hidden.
 setInterval(reportVisible, VISIBLE_PING_MS)
 
@@ -695,7 +778,7 @@ setInterval(() => {
   if (!state || !state.bots.length) void call('state.get')
 }, 4_000)
 void (async () => {
-  // Tell the worker Orca's language (it keeps it for the status bar and its messages), then ask for the state.
+  // Tell the worker Orca's language (it keeps it for its messages), then ask for the state.
   await call('ui.locale', { locale: orca.locale ?? '' })
   reportVisible()
   const first = await call('state.get')

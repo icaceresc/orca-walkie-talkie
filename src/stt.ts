@@ -12,12 +12,14 @@ import { fileURLToPath } from 'node:url'
 import { collapseRepeats } from './text.ts'
 
 export type SttMessage =
+  /** It takes commands (and records) already; the model is still loading. */
+  | { event: 'up'; mic: string }
   | { event: 'ready'; model: string; device: string; compute: string }
   | { event: 'started'; mic: string }
   | { event: 'level'; rms: number }
   | { event: 'partial'; text: string }
   | { event: 'text'; text: string; language: string; ms: number; seconds?: number }
-  | { event: 'error'; message: string; fatal?: boolean }
+  | { event: 'error'; message: string; fatal?: boolean; code?: string; mic?: string }
   | { event: 'cancelled' }
 
 /** The part of a ChildProcess this class uses; tests pass a fake. */
@@ -30,6 +32,8 @@ export type SttProcess = {
 }
 export type SpawnStt = () => SttProcess
 
+/** A recording that ended by itself: the microphone stopped giving sound, or the transcriber died. */
+export type SttLost = { reason: 'mic-lost' | 'engine'; mic: string }
 export type Transcript = { text: string; language: string; ms: number }
 
 /** What the worker needs from a transcriber. */
@@ -44,8 +48,12 @@ export type SttPort = {
   readonly recording: boolean
   onLevel(listener: (rms: number) => void): void
   onPartial(listener: (text: string) => void): void
+  /** A recording ended by itself (microphone unplugged, process gone); what was heard can still be asked for with `stop`. */
+  onLost?(listener: (lost: SttLost) => void): void
   /** Called once when the engine is loading (first use) so the UI can say so. */
   onLoading(listener: (loading: boolean) => void): void
+  /** The microphone Windows gives it, told before the first recording. */
+  onMic?(listener: (mic: string) => void): void
   dispose(): void
 }
 
@@ -60,7 +68,16 @@ export const spawnServer: SpawnStt = () =>
     env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
   })
 
-export class SttError extends Error {}
+/** `code`: `no-mic` (Windows has none), `mic-failed` (`mic` did not open), else the transcriber itself. */
+export class SttError extends Error {
+  readonly code: string
+  readonly mic: string
+  constructor(message: string, code = 'engine', mic = '') {
+    super(message)
+    this.code = code
+    this.mic = mic
+  }
+}
 
 export type LocalSttOptions = {
   spawn?: SpawnStt
@@ -85,13 +102,19 @@ export class LocalStt implements SttPort {
   private readonly transcribeMs: number
   private readonly log: (message: string) => void
   private child: SttProcess | null = null
+  /** The process takes commands; the model is loaded. */
+  private up: Promise<void> | null = null
   private ready: Promise<void> | null = null
+  private loaded = false
   private buffer = ''
   private waiters: Waiter[] = []
   private idleTimer: ReturnType<typeof setTimeout> | null = null
   private levelListeners: ((rms: number) => void)[] = []
   private partialListeners: ((text: string) => void)[] = []
   private loadingListeners: ((loading: boolean) => void)[] = []
+  private lostListeners: ((lost: SttLost) => void)[] = []
+  private micListeners: ((mic: string) => void)[] = []
+  private mic = ''
   private disposed = false
   recording = false
 
@@ -116,16 +139,31 @@ export class LocalStt implements SttPort {
   onLoading(listener: (loading: boolean) => void): void {
     this.loadingListeners.push(listener)
   }
+  onLost(listener: (lost: SttLost) => void): void {
+    this.lostListeners.push(listener)
+  }
 
+  onMic(listener: (mic: string) => void): void {
+    this.micListeners.push(listener)
+  }
+
+  /** Records at once, also while the model loads: what is said meanwhile is transcribed when it is ready. */
   async start(options: { language: string; hotwords: string }): Promise<{ mic: string }> {
     if (this.disposed) throw new SttError('the transcriber was closed')
     this.clearIdle()
-    await this.ensure()
-    const started = this.wait(['started'], 15_000)
-    this.send({ cmd: 'start', language: options.language, hotwords: options.hotwords })
-    const message = (await started) as Extract<SttMessage, { event: 'started' }>
-    this.recording = true
-    return { mic: message.mic }
+    this.ensure().catch(() => {})
+    try {
+      await this.up
+      const started = this.wait(['started'], 15_000)
+      this.send({ cmd: 'start', language: options.language, hotwords: options.hotwords })
+      const message = (await started) as Extract<SttMessage, { event: 'started' }>
+      this.recording = true
+      this.mic = message.mic
+      return { mic: message.mic }
+    } catch (error) {
+      this.armIdle()
+      throw error
+    }
   }
 
   async warm(): Promise<void> {
@@ -141,7 +179,7 @@ export class LocalStt implements SttPort {
   async stop(): Promise<Transcript> {
     if (!this.child || !this.recording) return { text: '', language: '', ms: 0 }
     this.recording = false
-    const done = this.wait(['text'], this.transcribeMs)
+    const done = this.wait(['text'], this.transcribeMs + (this.loaded ? 0 : this.loadMs))
     this.send({ cmd: 'stop' })
     try {
       const message = (await done) as Extract<SttMessage, { event: 'text' }>
@@ -176,6 +214,7 @@ export class LocalStt implements SttPort {
     }
     this.fail(new SttError('the transcriber was closed'))
     this.child = null
+    this.up = null
     this.ready = null
   }
 
@@ -183,7 +222,7 @@ export class LocalStt implements SttPort {
 
   private ensure(): Promise<void> {
     if (this.child && this.ready) return this.ready
-    if (!this.isInstalled()) return Promise.reject(new SttError('the local transcriber is not installed (run scripts/install-stt.ps1)'))
+    if (!this.isInstalled()) return (this.up = Promise.reject(new SttError('the local transcriber is not installed (run scripts/install-stt.ps1)')))
     const child = this.spawnServer()
     this.child = child
     this.buffer = ''
@@ -194,10 +233,15 @@ export class LocalStt implements SttPort {
     child.on('exit', (code) => this.onGone(child, `stopped (${code})`))
     for (const l of this.loadingListeners) l(true)
     this.log('transcriber: loading the model')
+    this.loaded = false
+    const up = this.wait(['up', 'ready'], this.loadMs).then(() => {})
+    up.catch(() => {})
+    this.up = up
     const ready = this.wait(['ready'], this.loadMs).then(
       (message) => {
         const m = message as Extract<SttMessage, { event: 'ready' }>
         this.log(`transcriber: ready (${m.model} on ${m.device}, ${m.compute})`)
+        this.loaded = true
         for (const l of this.loadingListeners) l(false)
       },
       (error) => {
@@ -253,22 +297,32 @@ export class LocalStt implements SttPort {
       for (const l of this.partialListeners) l(collapseRepeats(message.text))
       return
     }
+    if (message.event === 'error' && message.code === 'mic-lost') {
+      // The recording it belongs to still holds what was heard: `stop` gives it.
+      if (this.recording) for (const l of this.lostListeners) l({ reason: 'mic-lost', mic: message.mic || this.mic })
+      return
+    }
     if (message.event === 'error') {
       this.log(`transcriber error: ${message.message}`)
-      this.fail(new SttError(message.message))
+      // A microphone that fails says nothing of the model, which goes on loading.
+      this.fail(new SttError(message.message, message.code, message.mic), !message.fatal)
       if (message.fatal && this.child) this.kill(this.child)
       return
     }
-    const index = this.waiters.findIndex((w) => w.events.includes(message.event))
-    if (index < 0) return
-    const [waiter] = this.waiters.splice(index, 1)
-    clearTimeout(waiter.timer)
-    waiter.resolve(message)
+    if (message.event === 'up' && message.mic) for (const l of this.micListeners) l(message.mic)
+    const waiting = this.waiters.filter((w) => w.events.includes(message.event))
+    // `ready` is for everyone waiting for the process; an answer is for the first who asked.
+    for (const waiter of message.event === 'ready' ? waiting : waiting.slice(0, 1)) {
+      this.waiters.splice(this.waiters.indexOf(waiter), 1)
+      clearTimeout(waiter.timer)
+      waiter.resolve(message)
+    }
   }
 
-  private fail(error: Error): void {
-    const waiters = this.waiters
-    this.waiters = []
+  /** Fails who waits for an answer; `keepLoading`: not who waits for the process or its model. */
+  private fail(error: Error, keepLoading = false): void {
+    const waiters = this.waiters.filter((w) => !keepLoading || !w.events.includes('ready'))
+    this.waiters = this.waiters.filter((w) => !waiters.includes(w))
     for (const w of waiters) {
       clearTimeout(w.timer)
       w.reject(error)
@@ -279,10 +333,13 @@ export class LocalStt implements SttPort {
     if (this.child !== child) return
     this.log(`transcriber ${why}`)
     this.child = null
+    this.up = null
     this.ready = null
+    const wasRecording = this.recording
     this.recording = false
     this.clearIdle()
     this.fail(new SttError(`the transcriber ${why}`))
+    if (wasRecording) for (const l of this.lostListeners) l({ reason: 'engine', mic: this.mic })
   }
 
   private readonly killed = new WeakSet<SttProcess>()

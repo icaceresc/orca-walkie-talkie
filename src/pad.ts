@@ -22,10 +22,10 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-export type PadButton = 'square' | 'cross' | 'triangle' | 'circle' | 'l1' | 'r1' | 'touchpad' | 'up' | 'down' | 'left' | 'right'
+export type PadButton = 'square' | 'cross' | 'triangle' | 'circle' | 'l1' | 'r1' | 'l2' | 'r2' | 'create' | 'options' | 'touchpad' | 'up' | 'down' | 'left' | 'right'
 /** The four D-pad directions (the hat switch); a diagonal is two of them. */
 export const DPAD: readonly PadButton[] = ['up', 'right', 'down', 'left']
-export type PadFeedback = 'listening' | 'transcribing' | 'thinking' | 'ready' | 'cancelled' | 'accepted' | 'switched' | 'blocked' | 'idle'
+export type PadFeedback = 'listening' | 'loading' | 'transcribing' | 'thinking' | 'ready' | 'cancelled' | 'accepted' | 'rejected' | 'asked' | 'stopped' | 'switched' | 'blocked' | 'idle'
 export type Transport = 'usb' | 'bt'
 /** A button went down; `foreground`/`orcaFront`: the window in front at that moment. */
 export type PadPress = { button: PadButton; foreground: string; orcaFront: boolean }
@@ -47,6 +47,10 @@ export type PadPort = {
   /** The helper is installed and a DualSense is connected and visible to it. */
   available(): boolean
   onPress(listener: (press: PadPress) => void): void
+  /** A button came up (what a hold is measured with); absent in older fakes. */
+  onRelease?(listener: (button: PadButton) => void): void
+  /** The controller connected or went away (off, out of range, unplugged, or its helper died). */
+  onConnection?(listener: (connected: boolean) => void): void
   /** One short physical answer; `idle` returns to neutral (only if something is to undo). */
   feedback(kind: PadFeedback, outputs?: PadOutputs): void
   /** The setting `padFeedback`: a channel switched off stops its pending steps and undoes its own state. */
@@ -66,6 +70,11 @@ const BITS: Partial<Record<PadButton, [number, number]>> = {
   triangle: [0, 0x80],
   l1: [1, 0x01],
   r1: [1, 0x02],
+  // The triggers' digital bits, set as soon as they are pulled past their rest.
+  l2: [1, 0x04],
+  r2: [1, 0x08],
+  create: [1, 0x10],
+  options: [1, 0x20],
   touchpad: [2, 0x02]
 }
 /**
@@ -82,7 +91,7 @@ const HAT: Record<number, PadButton[]> = {
   6: ['left'],
   7: ['up', 'left']
 }
-export const PAD_BUTTONS: PadButton[] = ['square', 'cross', 'triangle', 'circle', 'l1', 'r1', 'touchpad', ...DPAD]
+export const PAD_BUTTONS: PadButton[] = ['square', 'cross', 'triangle', 'circle', 'l1', 'r1', 'l2', 'r2', 'create', 'options', 'touchpad', ...DPAD]
 
 /**
  * Where the three button bytes start: USB report 0x01 at 8; Bluetooth full report 0x31 at 9 (one
@@ -238,6 +247,14 @@ export const PATTERNS: Record<Exclude<PadFeedback, 'idle'>, Pattern> = {
   ready: { light: [0, 220, 80], holdMs: 2_500, pulses: [{ left: 0, right: 110, ms: 80 }, { left: 0, right: 110, ms: 80 }], gapMs: 90 },
   cancelled: { light: [255, 40, 0], holdMs: 1_200, pulses: [{ left: 110, right: 0, ms: 160 }], gapMs: 0 },
   accepted: { light: [0, 220, 80], holdMs: 800, pulses: [{ left: 0, right: 140, ms: 70 }], gapMs: 0 },
+  // No: red and two long low pulses, nothing like the short high one of a yes.
+  rejected: { light: [255, 0, 40], holdMs: 1_200, pulses: [{ left: 150, right: 0, ms: 180 }, { left: 150, right: 0, ms: 180 }], gapMs: 110 },
+  // The agent was asked to stop (not stopped yet): white and one tap.
+  asked: { light: [255, 255, 255], holdMs: 1_200, pulses: [{ left: 90, right: 90, ms: 70 }], gapMs: 0 },
+  // The agent really stopped: white and three taps.
+  stopped: { light: [255, 255, 255], holdMs: 1_200, pulses: [{ left: 90, right: 90, ms: 70 }, { left: 90, right: 90, ms: 70 }, { left: 90, right: 90, ms: 70 }], gapMs: 70 },
+  // Recording while the model still loads: a paler blue and two soft pulses; it turns into `listening`.
+  loading: { light: [110, 110, 255], holdMs: 180_000, pulses: [{ left: 0, right: 60, ms: 90 }, { left: 0, right: 60, ms: 90 }], gapMs: 120 },
   // L1 / R1: a barely-there tick, so the thumb knows the bot changed.
   switched: { light: [170, 170, 255], holdMs: 600, pulses: [{ left: 0, right: 50, ms: 45 }], gapMs: 0 },
   // A press that could do nothing (nothing to send, nothing to cancel): amber and two short taps.
@@ -578,6 +595,8 @@ export class DualSensePad implements PadPort {
   private readonly timers: Timers
   private readonly now: () => number
   private readonly listeners: ((press: PadPress) => void)[] = []
+  private readonly releaseListeners: ((button: PadButton) => void)[] = []
+  private readonly connectionListeners: ((connected: boolean) => void)[] = []
   private readonly player: FeedbackPlayer
   private child: PadProcess | null = null
   /** Helpers that have exited (nothing left to stop). */
@@ -614,6 +633,14 @@ export class DualSensePad implements PadPort {
 
   onPress(listener: (press: PadPress) => void): void {
     this.listeners.push(listener)
+  }
+
+  onRelease(listener: (button: PadButton) => void): void {
+    this.releaseListeners.push(listener)
+  }
+
+  onConnection(listener: (connected: boolean) => void): void {
+    this.connectionListeners.push(listener)
   }
 
   start(): void {
@@ -745,9 +772,11 @@ export class DualSensePad implements PadPort {
 
   /** A new connection, or none: what the player knew belongs to the previous one. */
   private connect(conn: Connection | null): void {
+    const changed = !!conn || !!this.conn
     this.conn = conn
     this.player.reset()
     this.dropWrites()
+    if (changed) for (const listener of this.connectionListeners) listener(!!conn)
   }
 
   private onMessage(child: PadProcess, m: HelperMessage): void {
@@ -795,6 +824,7 @@ export class DualSensePad implements PadPort {
         const press = { button, foreground: String(m.foreground ?? '0'), orcaFront: m.orcaFront === true }
         for (const listener of this.listeners) listener(press)
       }
+      for (const button of newlyPressed(now, before)) for (const listener of this.releaseListeners) listener(button)
     } else if (m.event === 'written' && m.id) {
       const write = this.writes.get(m.id)
       if (!write) return

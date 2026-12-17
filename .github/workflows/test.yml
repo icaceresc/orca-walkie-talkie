@@ -1,0 +1,32 @@
+name: test
+
+# What can run without Orca installed. The type check needs the `orca` types that Orca writes to
+# .orca/types, and the plugin tests need `orca plugin test`: run both on a computer with Orca
+# (npm run typecheck, npm run test:plugin).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # The server's tests bring their own model and microphone: only numpy is real.
+      - run: python -m pip install numpy==2.2.6
+      - run: python -B test/stt/server_test.py
