@@ -33,10 +33,12 @@ export type GlobalHotkeyOptions = {
   /** Pause before restarting a helper that died; restarts stop after `maxRestarts`. */
   restartMs?: number
   maxRestarts?: number
+  /** Pause before looking again for Orca's window when there was none; doubles each time, up to a minute. */
+  windowMs?: number
   frontMs?: number
 }
 
-type Message = { id?: string; event?: string; registered?: boolean; keys?: Record<string, string>; missing?: string[]; action?: string; message?: string; foreground?: string; orcaFront?: boolean; focused?: boolean; bounds?: { x: number; y: number; w: number; h: number } }
+type Message = { id?: string; event?: string; registered?: boolean; keys?: Record<string, string>; missing?: string[]; action?: string; message?: string; foreground?: string; orcaFront?: boolean; focused?: boolean; orca?: number; bounds?: { x: number; y: number; w: number; h: number } }
 
 export type ScreenBounds = { x: number; y: number; w: number; h: number }
 
@@ -52,6 +54,8 @@ export class GlobalHotkey {
   private buffer = ''
   private nextId = 1
   private restarts = 0
+  /** Times in a row that Orca had no window yet. */
+  private windowless = 0
   private disposed = false
   private restartTimer: ReturnType<typeof setTimeout> | null = null
   /** The key each action got from the helper (e.g. open: 'F13'); empty until it is ready. */
@@ -161,6 +165,7 @@ export class GlobalHotkey {
         this.keys = Object.fromEntries(HOTKEY_ACTIONS.filter((a) => keys[a]).map((a) => [a, keys[a]]))
         const missing = (message.missing ?? []).filter((a) => HOTKEY_ACTIONS.includes(a as HotkeyAction)) as HotkeyAction[]
         if (message.registered) {
+          this.windowless = 0
           this.log(`global keys registered: ${HOTKEY_ACTIONS.filter((a) => keys[a]).map((a) => `${a} ${keys[a]}`).join(', ')}`)
           const problems: string[] = []
           if (keys.open && keys.open !== DEFAULT_KEYS.open) problems.push(`open/close is ${keys.open} instead of F13 (map the touchpad to ${keys.open} in DSX)`)
@@ -168,6 +173,14 @@ export class GlobalHotkey {
           if (problems.length) this.options.onUnavailable?.(`Another program owns some keys: ${problems.join('; ')}.`)
         } else {
           const why = message.message || 'the keys could not be registered'
+          if (message.orca === 0) {
+            // Orca is starting, or started in the tray: its window comes later, and the keys with it.
+            this.log(`global keys: ${why}; looking again`)
+            if (++this.windowless === 5) this.options.onUnavailable?.(`The keys F13-F19 are not available: ${why}.`)
+            this.stopChild(child, 'has no window to work with', false)
+            this.later(Math.min(60_000, (this.options.windowMs ?? 3_000) * 2 ** (this.windowless - 1)))
+            return
+          }
           this.log(`global keys unavailable: ${why}`)
           this.options.onUnavailable?.(`The keys F13-F19 are not available: ${why}.`)
           // Without keys the helper has nothing to do: stop it and do not retry.
@@ -208,10 +221,16 @@ export class GlobalHotkey {
       return
     }
     this.restarts++
+    this.later(this.options.restartMs ?? 5_000)
+  }
+
+  /** Starts another helper in `ms`. */
+  private later(ms: number): void {
+    if (this.disposed) return
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null
       this.start()
-    }, this.options.restartMs ?? 5_000)
+    }, ms)
     this.restartTimer.unref?.()
   }
 
