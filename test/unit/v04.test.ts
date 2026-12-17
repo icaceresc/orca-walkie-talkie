@@ -171,7 +171,7 @@ test('1.2.7: the bots come from their own folders when `orca bot list` never ans
 })
 
 test('Cross accepts the recommended option: the answer goes to the item chat and is not offered again', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   const { outcome, state } = await t.core.acceptAsk()
@@ -193,7 +193,7 @@ test('Cross accepts the recommended option: the answer goes to the item chat and
 })
 
 test('Cross from the panel names the question it shows: a different one is not answered', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   const refused = await t.core.acceptAsk('some-older-question')
@@ -205,7 +205,7 @@ test('Cross from the panel names the question it shows: a different one is not a
 })
 
 test('a tap chooses another option; an unmarked question is never answered by Cross', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false }, storage: { locale: 'es-AR' } })
+  const t = setup({ settings: { autoRead: false }, storage: { locale: 'es-AR' } })
   const plain = ask({ decisions: [{ question: '¿Cuál dejo?', options: [{ label: 'Una', recommended: false }, { label: 'Otra', recommended: false }] }] })
   t.f.cli.asks.Orion = [plain]
   await t.core.start()
@@ -221,7 +221,7 @@ test('a tap chooses another option; an unmarked question is never answered by Cr
 })
 
 test('several decisions are answered one after another; one without a marked option is never picked blind', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   const two = ask({
     decisions: [
       { question: '¿Publico?', options: [{ label: 'Sí', recommended: true }, { label: 'No', recommended: false }] },
@@ -294,7 +294,7 @@ test('review 1: when Orca cannot be asked, Cross never sends the cached option',
 })
 
 test('review 2: a question that replaced the one on screen is shown, never answered blind', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   t.f.cli.asks.Orion = [ask({ eventId: 'ev2', decisions: [{ question: '¿Y esta?', options: [{ label: 'Nunca', recommended: true }] }] })]
@@ -388,7 +388,7 @@ test('review 8: a text with no clear language is read in the interface language 
   await t.core.start()
   t.core.setDraft('Hola')
   await t.core.send()
-  t.f.deliver('term_1', answerMail(t.f.sent[0].id, 'Orion', 'Perfecto, funciona.'))
+  t.f.chats.say('home-Orion', 'Perfecto, funciona.')
   await tick()
   assert.deepEqual([t.spoken.at(-1)?.lang, t.spoken.at(-1)?.es], ['es', 'es-AR-TomasNeural'])
   await t.core.dispose()
@@ -413,7 +413,7 @@ test('each bot reads with its own voice; English text uses the paired English vo
   await t.core.start()
   t.core.setDraft('Hola')
   await t.core.send()
-  t.f.deliver('term_1', answerMail(t.f.sent[0].id, 'Orion', 'Elijo el rojo bermellón.'))
+  t.f.chats.say('home-Orion', 'Elijo el rojo bermellón.')
   await tick()
   assert.equal(t.spoken.at(-1)?.es, defaultVoiceFor('Orion'))
   assert.match(t.spoken.at(-1)!.es, /^es-/)
@@ -454,7 +454,7 @@ test('beginDictation cuts the reading at once; answers wait and are read after t
   await t.core.start()
   t.core.setDraft('Hola')
   await t.core.send()
-  t.f.deliver('term_1', answerMail(t.f.sent[0].id, 'Orion', 'Primera respuesta larga.'))
+  t.f.chats.say('home-Orion', 'Primera respuesta larga.')
   await tick()
   assert.equal(t.voice.speaking, true, 'the bot is talking')
   t.core.beginDictation()
@@ -463,7 +463,7 @@ test('beginDictation cuts the reading at once; answers wait and are read after t
   // While recording: an answer arrives and a bot switch is announced: nothing is said.
   t.core.setDraft('Otra')
   await t.core.send()
-  t.f.deliver('term_1', answerMail(t.f.sent[1].id, 'Orion', 'Segunda respuesta.'))
+  t.f.chats.say('home-Orion', 'Segunda respuesta.')
   await tick()
   t.core.select('Atlas', true)
   await tick()
@@ -604,7 +604,7 @@ test('1.2.0: a move on the question is read aloud: its place, then the option wi
 })
 
 test('1.2.0: Cross confirms the highlighted option; in a multiple question it ticks, and Triangle confirms the set', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [two()]
   await t.core.start()
   t.core.askMove('down') // "No"
@@ -632,7 +632,7 @@ test('1.2.0: Cross confirms the highlighted option; in a multiple question it ti
 })
 
 test('1.2.0: several options ticked go together, in the order of the options', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask({ decisions: [{ question: '¿Cuáles?', options: [{ label: 'A', recommended: false }, { label: 'B', recommended: false }, { label: 'C', recommended: false }], multi: true }] })]
   await t.core.start()
   const view = () => t.core.state().ask!
@@ -657,7 +657,7 @@ test('1.2.0: confirming a multiple question with nothing ticked asks for a tick 
 })
 
 test('1.2.0: a spoken answer replies to the question on screen, in the question chat, with its context', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [two()]
   await t.core.start()
   t.core.setDraft('Sí, pero esperá a mañana', 1)
@@ -676,7 +676,7 @@ test('1.2.0: a spoken answer replies to the question on screen, in the question 
 })
 
 test('1.2.0: a spoken answer to a one-question card is sent at once; with no question open it is a normal message', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   t.core.setDraft('La azul', 1)
@@ -689,7 +689,7 @@ test('1.2.0: a spoken answer to a one-question card is sent at once; with no que
 })
 
 test('1.2.0: words that answer and fail to send come back to the box, still for that question: Cross sends them again', async () => {
-  const t = setup({ settings: { autoRead: false, spokenHint: false } })
+  const t = setup({ settings: { autoRead: false } })
   t.f.cli.asks.Orion = [ask()]
   await t.core.start()
   t.f.cli.sendErrors.push(new FakeCliError('boom', 'no se pudo'))

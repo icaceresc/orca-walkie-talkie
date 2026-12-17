@@ -14,7 +14,7 @@
   "homepage": "https://github.com/icaceresc/orca-walkie-talkie",
   "repository": "https://github.com/icaceresc/orca-walkie-talkie",
   "engines": {
-    "orca": ">=1.4.282"
+    "orca": ">=1.4.311"
   },
   "pluginApi": 1,
   "main": "src/worker.ts",
@@ -216,13 +216,6 @@
         "default": 100,
         "minimum": 0,
         "maximum": 100
-      },
-      {
-        "key": "spokenHint",
-        "title": "Tell the bot its answer will be read aloud",
-        "description": "Starts each message with one short line saying it was dictated by voice and the answer will be read aloud, so a short, plain answer is best.",
-        "type": "boolean",
-        "default": true
       },
       {
         "key": "padFeedback",

@@ -12,6 +12,10 @@
  *   `orca_session_id:<chat id>`. Mail that reaches a closed mailbox is lost.
  * - `terminal close` of a handle that no longer exists fails with `terminal_handle_stale`;
  *   `check` on such a handle answers an empty batch.
+ * - A chat takes messages of the person (checked on 1.4.311 and 1.4.312): `agent send` answers
+ *   `receipt.requestId`, `agent wait` with it a `status` (done, also with `turn: shared`; timed_out,
+ *   unproven, fenced, refused; it exits with an error code for all but done), and `agent read` the
+ *   newest entries, cut by number and by size, without the messages still in the queue.
  * - `check --peek` returns unread mail without marking it; a plain `check` marks its batch handled.
  */
 import { spawn } from 'node:child_process'
@@ -53,6 +57,11 @@ export type Mail = {
 export type Chat = { id: string; title: string; lastActivityAt: number; home: boolean; closed: boolean }
 /** An agent as `orca agent show` gives it; `terminal`: the handle of the terminal it runs in (null: a chat). */
 export type AgentPlace = { state: string | null; terminal: string | null }
+/** What a chat's agent said (`agent read`): the newest entries, oldest first, word for word. `limited`: there are older ones. `state`: of its latest turn. */
+export type ChatEntry = { kind: string; role: string; text: string; /** A question or permission still open. */ pending?: boolean; /** Too big for Orca to give whole. */ shortened?: boolean }
+export type ChatRead = { entries: ChatEntry[]; state: string | null; limited: boolean }
+/** How the turn that took a message goes (`agent wait`): done (also one shared with another message), timed_out, unproven (`reason`), fenced or refused. */
+export type TurnWait = { status: string; outcome: string | null; reason?: string }
 /** One choice button of a "Needs you" question; `recommended` is the one the bot marked. */
 export type AskOption = { label: string; recommended: boolean }
 /** One question of a card; `multi`: Orca lets the owner pick several of its options in one reply. */
@@ -74,9 +83,12 @@ export type Ask = {
 
 export class CliError extends Error {
   code: string
-  constructor(code: string, message: string) {
+  /** The request of a send whose outcome is not known: with it the same send is repeated, never sent twice. */
+  requestId?: string
+  constructor(code: string, message: string, requestId?: string) {
     super(message)
     this.code = code
+    if (requestId) this.requestId = requestId
   }
 }
 
@@ -170,7 +182,8 @@ export function parseEnvelope(run: RunResult, what: string): Record<string, Json
   if (isObject(json)) {
     if (json.ok === false || isObject(json.error)) {
       const error = isObject(json.error) ? json.error : {}
-      throw new CliError(str(error.code) ?? 'action_failed', str(error.message) ?? `${what} failed`)
+      const data = isObject(error.data) ? error.data : {}
+      throw new CliError(str(error.code) ?? 'action_failed', str(error.message) ?? `${what} failed`, str(data.orchestrationRequestId) ?? str(data.requestId) ?? undefined)
     }
     if (isObject(json.result)) return json.result
     return json
@@ -254,6 +267,17 @@ export function parseChats(result: Record<string, Json>): Chat[] {
   })
 }
 
+export function parseChatRead(result: Record<string, Json>): ChatRead {
+  const entries = (Array.isArray(result.entries) ? result.entries : []).filter(isObject).map((e) => ({ kind: str(e.kind) ?? '', role: str(e.role) ?? '', text: typeof e.text === 'string' ? e.text : '', ...(e.pending === true ? { pending: true } : {}), ...(e.shortened === true ? { shortened: true } : {}) }))
+  return { entries, state: str(result.state), limited: result.limited === true }
+}
+
+export function parseRequestId(result: Record<string, Json>): string {
+  const id = isObject(result.receipt) ? str(result.receipt.requestId) : null
+  if (!id) throw new CliError('bad_output', 'agent send gave no requestId')
+  return id
+}
+
 export function parseAgentPlace(result: Record<string, Json>): AgentPlace {
   const places = (Array.isArray(result.places) ? result.places : []).filter(isObject)
   const place = places.find((p) => p.state === 'working') ?? places[0] ?? {}
@@ -301,7 +325,10 @@ export function parseAsks(result: Record<string, Json>, bot: string): Ask[] {
  */
 export type SendRequest = { from: string; bot: string; on?: string; subject: string; body: string; chat?: string; request?: string }
 /** Errors that do not say whether the message went out: Orca may have taken it. */
-export const UNSURE_CODES: ReadonlySet<string> = new Set(['timeout', 'bad_output', 'runtime_timeout', 'runtime_unavailable', 'remote_runtime_unavailable', 'invalid_runtime_response', 'delivery_in_progress'])
+export const UNSURE_CODES: ReadonlySet<string> = new Set(['timeout', 'bad_output', 'runtime_timeout', 'runtime_unavailable', 'remote_runtime_unavailable', 'invalid_runtime_response', 'delivery_in_progress', 'operation_unknown'])
+
+/** `agent send` gives up by itself after a minute, and then says under which request: it has to get to say it. */
+const CHAT_SEND_TIMEOUT_MS = 70_000
 
 const at = (server?: string): string[] => (server ? ['--environment', server] : [])
 
@@ -357,6 +384,28 @@ export class OrcaCli {
   /** Puts `text` in the turn a chat agent is running (Orca has no stop for it: this only asks). */
   async steer(chatId: string, text: string, server?: string): Promise<void> {
     await this.call(['agent', 'send', `orca_session_id:${chatId}`, text, '--now', ...at(server)], 'agent send')
+  }
+
+  /**
+   * Puts `text` in a chat as a message of the person (behind the turn it is in, if any) and answers
+   * its request id. `request`: an earlier try's id; Orca only repeats that one, or refuses with
+   * `retry_not_replayable` when it never got it.
+   */
+  async sendToChat(chatId: string, text: string, options: { on?: string; request?: string } = {}): Promise<string> {
+    const args = ['agent', 'send', `orca_session_id:${chatId}`, ...(text.startsWith('--') ? [`--text=${text}`] : [text]), ...(options.request ? ['--retry-request', options.request] : []), ...at(options.on)]
+    return parseRequestId(await this.call(args, 'agent send', { timeoutMs: CHAT_SEND_TIMEOUT_MS }))
+  }
+
+  /** Waits up to `seconds` (600 at most) for the turn that took a message to end. */
+  async waitTurn(request: string, seconds: number, server?: string, signal?: AbortSignal): Promise<TurnWait> {
+    const result = await this.call(['agent', 'wait', request, '--timeout', String(seconds), ...at(server)], 'agent wait', { timeoutMs: seconds * 1000 + 30_000, signal })
+    const reason = str(result.reason)
+    return { status: str(result.status) ?? 'unproven', outcome: str(result.outcome), ...(reason ? { reason } : {}) }
+  }
+
+  /** The newest `limit` entries (100 at most) of a chat. */
+  async readChat(chatId: string, limit: number, server?: string): Promise<ChatRead> {
+    return parseChatRead(await this.call(['agent', 'read', `orca_session_id:${chatId}`, '--limit', String(limit), ...at(server)], 'agent read'))
   }
 
   /** Opens a mailbox terminal and answers its handle. */

@@ -1,5 +1,6 @@
 // The Orca adapter (src/worker.ts) over Orca's mock host (`orca plugin test`): commands, panel
 // requests and posts, status bar, storage and settings. The CLI and the voice are fakes.
+import { FakeChats, homeOf } from '../unit/chats.ts'
 import { assert, mockHost, mountWorker as mountRaw, test } from 'orca/testing'
 import { OrcaCli, type RunOptions, type RunResult } from '../../src/bots.ts'
 import type { WalkieState, SendOutcome } from '../../src/protocol.ts'
@@ -25,6 +26,7 @@ type Extra = { items?: unknown[]; avatar?: WorkerDeps['avatar']; pad?: WorkerDep
 function setup(hotkey?: WorkerDeps['hotkey'], stt?: WorkerDeps['stt'], more: Extra | WorkerDeps['pad'] = {}) {
   const extra: Extra = typeof more === 'function' ? { pad: more } : more
   const calls: string[][] = []
+  const chats = new FakeChats()
   const spoken: string[] = []
   const stops = { count: 0 }
   let sends = 0
@@ -41,10 +43,12 @@ function setup(hotkey?: WorkerDeps['hotkey'], stt?: WorkerDeps['stt'], more: Ext
       if (sendGate) await sendGate
       return ok({ messageId: `msg_${++sends}` })
     }
+    if (verb === 'bot chats') return ok({ chats: [homeOf(args[args.indexOf('--bot') + 1])] })
+    if (verb === 'agent send' && sendGate) await sendGate
     if (verb === 'orchestration check') {
       return new Promise((resolve) => options.signal?.addEventListener('abort', () => resolve(ok({ messages: [] }))))
     }
-    return ok({})
+    return chats.run(args, options) ?? ok({})
   }
   const main = {
     default: createActivate(() => ({

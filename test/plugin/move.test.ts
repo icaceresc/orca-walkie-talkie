@@ -2,10 +2,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RunResult } from '../../src/bots.ts'
-import { question, refused, settle, sleep, withWalkie } from './harness.ts'
+import { after, chatOf, question, refused, settle, sleep, to, withWalkie } from './harness.ts'
 
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
-const after = (args: string[], flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null)
 /** Two bots called Nova: one here, one on the paired server `studio`. */
 const BOTS = [
   { name: 'Orion', id: 'b-orion', specialty: 'Design' },
@@ -45,28 +44,19 @@ test('11: two bots with the same name keep their own voice, also one chosen befo
   })
 })
 
-test('11, 13: each of two equal names gets its own answer, and the server one is mailed on its server', async () => {
-  let mail: unknown[] = []
-  const cli = (args: string[]) => {
-    if (args[1] !== 'check') return undefined
-    const batch = mail
-    if (!args.includes('--peek')) mail = []
-    return batch.length ? ok({ messages: batch }) : new Promise<RunResult>((r) => setTimeout(() => r(ok({ messages: [] })), 20))
-  }
-  await withWalkie({ bots: BOTS, cli }, async (w) => {
+test('11, 13: each of two equal names gets its own answer, and the server one is reached on its server', async () => {
+  await withWalkie({ bots: BOTS }, async (w) => {
     for (const key of ['Nova', 'Nova@studio']) {
       await w.worker.request('bot.select', { name: key })
       await w.worker.request('send', { text: `for ${key}`, revision: key === 'Nova' ? 1 : 2 })
     }
     const [here, there] = w.sent()
-    assert.equal(after(here, '--to'), 'bot:Nova')
-    assert.equal(after(here, '--on'), null)
-    assert.equal(after(there, '--to'), 'bot:b-nova-2')
-    assert.equal(after(there, '--on'), 'studio')
-    mail = [
-      { id: 'm1', from: 'orca_session_id:x1', subject: 's', body: 'From here.', payload: { requestId: 'msg_1', botAnswer: { from: 'Nova' } } },
-      { id: 'm2', from: 'orca_session_id:x2', subject: 's', body: 'From the server.', payload: { requestId: 'msg_2', botAnswer: { from: 'Nova' } } }
-    ]
+    assert.equal(to(here), 'bot:Nova')
+    assert.equal(after(here, '--environment'), null)
+    assert.equal(to(there), 'bot:b-nova-2')
+    assert.equal(after(there, '--environment'), 'studio')
+    w.chats.say('home-Nova', 'From here.')
+    w.chats.say('home-b-nova-2', 'From the server.')
     await sleep(120)
     assert.equal((await w.state()).answer?.text, 'From the server.')
     const s = (await w.worker.request('bot.select', { name: 'Nova' })) as { answer: { text: string } | null }
@@ -88,9 +78,9 @@ test('13: the question of a bot on a server is read there, shown, and answered o
     assert.equal(s.bots.find((b) => b.key === 'Nova@studio')?.asking, true)
     w.tap('cross')
     await settle()
-    assert.equal(after(w.sent()[0], '--to'), 'bot:b-nova-2')
+    assert.equal(to(w.sent()[0]), 'bot:b-nova-2')
     assert.equal(after(w.sent()[0], '--on'), 'studio')
-    assert.equal(after(w.sent()[0], '--chat'), 'chat-item')
+    assert.equal(chatOf(w.sent()[0]), 'chat-item')
   })
 })
 
@@ -112,14 +102,14 @@ test('12: R2 and L2 move through the open chats of the bot, say the title, and t
     await sleep(320)
     w.tap('square')
     await settle()
-    assert.equal(after(w.sent()[0], '--chat'), 'c-new')
+    assert.equal(chatOf(w.sent()[0]), 'c-new')
     await sleep(320)
     w.tap('l2')
     await settle()
     s = await w.state()
     assert.equal(s.chat?.home, true)
     await w.worker.request('send', { text: 'to the main one', revision: 50 })
-    assert.equal(after(w.sent()[1], '--chat'), null)
+    assert.equal(chatOf(w.sent()[1]), null)
   })
 })
 
@@ -154,7 +144,7 @@ test('12: talking with the panel closed goes to the main chat, not to the one le
     await sleep(320)
     w.tap('square')
     await settle()
-    assert.equal(after(w.sent()[0], '--chat'), null)
+    assert.equal(chatOf(w.sent()[0]), null)
   })
 })
 

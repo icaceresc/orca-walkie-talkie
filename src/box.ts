@@ -15,10 +15,14 @@ export type Aim = {
   /** The question or the chat is gone: the words stay until the person says what to do with them. */
   lost?: 'question' | 'chat'
 }
-/** A send that may have left: sent again under the same id, Orca never delivers it twice. */
-export type Retry = { id: string; text: string }
-/** One message; the same object from its first word until it leaves or is deleted. `retry` goes with any change to it. */
-export type Words = { text: string; aim: Aim | null; retry?: Retry }
+/**
+ * A send that may have left. `id`: what Orca knows it by; sent again under it, it never arrives twice.
+ * `chat`: it went straight to that chat (`tail`: how that chat ended before), so what is
+ * there says whether it arrived; its `id` is empty when Orca did not get to give one.
+ */
+export type Retry = { id: string; text: string; chat?: { id: string; on?: string; tail: string[]; at?: number; skip?: number } }
+/** One message; the same object from its first word until it leaves or is deleted. `retry` goes with any change to it. `stuck`: its bot could not be reached, so it only takes the box while that bot is on screen. */
+export type Words = { text: string; aim: Aim | null; retry?: Retry; stuck?: boolean }
 
 export const sameAim = (a: Aim | null, b: Aim | null): boolean =>
   a === b || (!!a && !!b && !a.lost && !b.lost && a.bot === b.bot && (a.chat?.id ?? null) === (b.chat?.id ?? null) && (a.ask?.eventId ?? null) === (b.ask?.eventId ?? null) && (a.ask?.decision ?? 0) === (b.ask?.decision ?? 0))
@@ -79,6 +83,12 @@ export class Box {
     const { words } = this
     this.words = { text: '', aim: null }
     return words
+  }
+
+  /** `words` left: they are in the box or waiting no more. */
+  drop(words: Words): void {
+    if (this.words === words) this.take()
+    this.waiting = this.waiting.filter((w) => w !== words)
   }
 
   /** What is in the box goes to wait behind the next message. */

@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RunResult } from '../../src/bots.ts'
-import { nextPress, question, refused, sends, settle, sleep, withWalkie, type Options } from './harness.ts'
+import { isSend, nextPress, question, refused, sends, settle, sleep, withWalkie, type Options } from './harness.ts'
 
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 /** A voice that reads until it is stopped or `finish`ed, as the real one does. */
@@ -19,19 +19,6 @@ function slowVoice() {
     stop: () => end(false)
   }
   return { voice, spoken, rates, finish: () => end(true) }
-}
-/** A mailbox that delivers what the test pushes. */
-function mailbox() {
-  let mail: unknown[] = []
-  return {
-    answer: (id: string, text: string) => void mail.push({ id: `m-${id}`, from: 'orca_session_id:x', subject: 's', body: text, payload: { requestId: id, botAnswer: { from: 'Orion' } } }),
-    cli: (args: string[]) => {
-      if (args[1] !== 'check') return undefined
-      const batch = mail
-      if (!args.includes('--peek')) mail = []
-      return batch.length ? ok({ messages: batch }) : new Promise<RunResult>((r) => setTimeout(() => r(ok({ messages: [] })), 15))
-    }
-  }
 }
 const LONG = 'The house is ready. The roof was fixed on Monday. The garden needs water. The kitchen light still fails at night, so somebody should look at the cable. The door is painted. The windows are clean and the floor too, after two days of work.'
 
@@ -55,18 +42,34 @@ test('1: two presses send a message with the panel open, three with it closed', 
   }
 })
 
-test('2: the reply mailbox opens while the person talks, so the send does not wait for it', async () => {
+test('2: the chat is looked up while the person talks, so the send does not wait for it, and no mailbox is opened', async () => {
   await withWalkie({}, async (w) => {
     await w.show()
     w.tap('square')
     await settle()
-    assert.ok(w.calls.some((c) => c[0] === 'terminal' && c[1] === 'create'))
+    const before = w.calls.length
+    assert.ok(w.calls.some((c) => c[0] === 'agent' && c[1] === 'read'))
     assert.equal(w.sent().length, 0)
     await sleep(320)
     w.tap('square')
     await settle()
-    assert.equal(w.calls.filter((c) => c[0] === 'terminal' && c[1] === 'create').length, 1)
     assert.equal(w.sent().length, 1)
+    assert.ok(w.calls.slice(before).findIndex((c) => c[1] === 'send') === 0, 'the first thing asked of Orca is the send')
+    assert.ok(!w.calls.some((c) => c[0] === 'terminal' || c[0] === 'orchestration'))
+  })
+})
+
+test('2: for an answer to a question, the reply mailbox opens while the person talks', async () => {
+  await withWalkie({ items: [question('q1')] }, async (w) => {
+    await w.show()
+    w.tap('square')
+    await settle()
+    const opened = () => w.calls.filter((c) => c[0] === 'terminal' && c[1] === 'create').length
+    assert.deepEqual([opened(), w.sent().length], [1, 0])
+    await sleep(320)
+    w.tap('square')
+    await settle()
+    assert.deepEqual([opened(), w.sent().length, w.sent()[0][0]], [1, 1, 'orchestration'])
   })
 })
 
@@ -90,11 +93,10 @@ test('2: cold, it records at once, and the controller and the panel say the mode
 test('3: Triangle and Circle silence the reading at once and the unsent words stay', async () => {
   for (const button of ['triangle', 'circle'] as const) {
     const v = slowVoice()
-    const m = mailbox()
-    await withWalkie({ voice: v.voice, cli: m.cli }, async (w) => {
+    await withWalkie({ voice: v.voice }, async (w) => {
       await w.show()
       await w.worker.request('send', { text: 'hello', revision: 1 })
-      m.answer('msg_1', 'All done.')
+      w.chats.say('home-Orion', 'All done.')
       await sleep(80)
       assert.equal((await w.state()).speaking, true)
       await w.worker.request('draft.set', { text: 'half a thought', revision: 2 })
@@ -131,11 +133,10 @@ test('4: the speed is set from the panel, kept, and used by the next reading', a
 
 test('5: a long answer is read in its main part first, and Triangle goes on with the rest', async () => {
   const v = slowVoice()
-  const m = mailbox()
-  await withWalkie({ voice: v.voice, cli: m.cli }, async (w) => {
+  await withWalkie({ voice: v.voice }, async (w) => {
     await w.show()
     await w.worker.request('send', { text: 'how is the house', revision: 1 })
-    m.answer('msg_1', LONG)
+    w.chats.say('home-Orion', LONG)
     await sleep(80)
     assert.match(v.spoken[0], /^The house is ready\. The roof was fixed on Monday\. The garden needs water\./)
     assert.doesNotMatch(v.spoken[0], /kitchen/)
@@ -157,11 +158,10 @@ test('5: a long answer is read in its main part first, and Triangle goes on with
 
 test('5: a reading that was cut starts over, it does not jump to the rest', async () => {
   const v = slowVoice()
-  const m = mailbox()
-  await withWalkie({ voice: v.voice, cli: m.cli }, async (w) => {
+  await withWalkie({ voice: v.voice }, async (w) => {
     await w.show()
     await w.worker.request('send', { text: 'how is the house', revision: 1 })
-    m.answer('msg_1', LONG)
+    w.chats.say('home-Orion', LONG)
     await sleep(80)
     w.tap('triangle')
     await sleep(320)
@@ -187,7 +187,7 @@ test('6: the panel knows which microphone is used', async () => {
 test('17: a slow bot is shown as still working, from what Orca says of its agent', async () => {
   let state = 'working'
   const cli = (args: string[]) =>
-    args[1] === 'chats' ? ok({ chats: [{ id: 'c-home', title: 'Home', home: true }] }) : args[0] === 'agent' ? ok({ kind: 'chat', places: [{ kind: 'chat', state }] }) : undefined
+    args[1] === 'chats' ? ok({ chats: [{ id: 'c-home', title: 'Home', home: true }] }) : args[1] === 'show' ? ok({ kind: 'chat', places: [{ kind: 'chat', state }] }) : undefined
   await withWalkie({ cli, holdTimersFrom: 10_000 }, async (w) => {
     await w.worker.request('send', { text: 'a long one', revision: 1 })
     assert.equal(typeof (await w.state()).waitingSince, 'number')
@@ -203,7 +203,7 @@ test('17: a slow bot is shown as still working, from what Orca says of its agent
 
 test('17: a send that fails keeps the words, and Cross sends them again', async () => {
   let down = true
-  const cli = (args: string[]) => (args[1] === 'send' && down ? refused('timeout', 'too slow') : undefined)
+  const cli = (args: string[]) => (isSend(args) && down ? refused('timeout', 'too slow') : undefined)
   await withWalkie({ cli, transcript: 'remind me of the milk' }, async (w) => {
     await w.show()
     w.tap('square')
@@ -225,7 +225,7 @@ test('17: a send that fails keeps the words, and Cross sends them again', async 
 
 test('17: words that answer a question and could not be sent stay in the box, for that question, and Cross sends them again', async () => {
   let down = true
-  const cli = (args: string[]) => (args[1] === 'send' && down ? refused('timeout', 'too slow') : undefined)
+  const cli = (args: string[]) => (isSend(args) && down ? refused('timeout', 'too slow') : undefined)
   await withWalkie({ cli, items: [question('q1')], transcript: 'mañana mejor' }, async (w) => {
     await w.show()
     await sleep(620)

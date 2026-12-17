@@ -1,6 +1,6 @@
 // What a press may do, and what happens when the controller or the microphone goes away.
 import { assert, test } from 'orca/testing'
-import { withWalkie, question, settle, sleep } from './harness.ts'
+import { question, settle, sleep, withWalkie } from './harness.ts'
 
 // ---- 7: no press answers a question that cannot be seen
 

@@ -4,6 +4,7 @@
 // to the worker through `orca.plugin.request`; no network.
 import type { BotView, WalkieState, SendOutcome } from '../src/protocol.ts'
 import { actionFor, type PanelAction } from './keys.ts'
+import { markdown, show } from './markdown.ts'
 import { chime, hueFor, hueOfHex, initialOf, MicMeter, scalePicture } from './look.ts'
 import { langOfLocale, t, voiceLabel, type Lang, type MessageKey } from './i18n.ts'
 import { draftForLine, guideFor, hintFor, phaseOf, STEPS, statusLine, stepStates, type EnginePhase, type Phase } from './phase.ts'
@@ -31,6 +32,8 @@ const countEl = $('count')
 const box = $<HTMLTextAreaElement>('draft')
 const statusEl = $('status')
 const answerEl = $('answer')
+/** The answer on screen, as the bot wrote it. */
+let shownAnswer = ''
 const autoRead = $<HTMLInputElement>('autoread')
 const notice = $('notice')
 const noticeText = $('notice-text')
@@ -284,9 +287,11 @@ function render(next: WalkieState): void {
     lastStatus = next.status
   }
   showStatus()
-  const answerText = next.answer ? readable(next.answer.text) : ''
-  if (answerEl.textContent !== answerText) {
-    answerEl.textContent = answerText
+  const answerText = next.answer?.text ?? ''
+  if (shownAnswer !== answerText) {
+    shownAnswer = answerText
+    answerEl.replaceChildren()
+    show(markdown(answerText), answerEl)
     answerEl.scrollTop = 0
   }
   if (next.answer && next.answer.at !== lastAnswerAt) {
@@ -468,16 +473,6 @@ function showStatus(): void {
   statusEl.title = line
   const busy = !hint && !phaseHint && !!s && (s.status === 'sending' || s.status === 'waiting')
   statusEl.classList.toggle('dots', busy)
-}
-
-/** Markdown shown as calm text: emphasis and heading marks dropped, line breaks kept. */
-function readable(markdown: string): string {
-  return markdown
-    .replace(/^﻿/, '')
-    .replace(/(\*\*|__)(.+?)\1/g, '$2')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .trim()
 }
 
 async function call<T = WalkieState>(name: string, input?: unknown): Promise<T | null> {

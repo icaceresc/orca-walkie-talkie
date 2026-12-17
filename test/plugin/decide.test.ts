@@ -1,6 +1,6 @@
 // Saying no (hold Circle), stopping the agent (hold Options) and going through the questions.
 import { assert, test } from 'orca/testing'
-import { nextPress, question, refused, sends, settle, sleep, withWalkie } from './harness.ts'
+import { isSend, nextPress, question, refused, sends, settle, sleep, withWalkie } from './harness.ts'
 
 const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 const HOLD = 680
@@ -26,7 +26,7 @@ test('8: holding Circle 0.6 s answers no to the question on screen, and feels di
 
 test('8: what the bot reads is a plain no, in the language of the question', async () => {
   let body = ''
-  await withWalkie({ items: [question('q1')], cli: (args, options) => (args[1] === 'send' ? ((body = options.input ?? ''), undefined) : undefined) }, async (w) => {
+  await withWalkie({ items: [question('q1')], cli: (args, options) => (isSend(args) ? ((body = options.input ?? ''), undefined) : undefined) }, async (w) => {
     await w.show()
     w.down('circle')
     await sleep(HOLD)

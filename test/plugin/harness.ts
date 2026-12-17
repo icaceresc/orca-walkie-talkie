@@ -2,6 +2,7 @@
 // voice, the transcriber, the keys and the controller. Invented bots only.
 import { mockHost, mountWorker } from 'orca/testing'
 import { OrcaCli, type RunOptions, type RunResult } from '../../src/bots.ts'
+import { FakeChats, homeOf } from '../unit/chats.ts'
 import type { HotkeyPress } from '../../src/hotkey.ts'
 import type { PadButton, PadPress } from '../../src/pad.ts'
 import type { WalkieState } from '../../src/protocol.ts'
@@ -12,6 +13,12 @@ export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 export const settle = () => sleep(25)
 
 export const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
+/** A message or an answer on its way: straight to a chat, or by mail. Asking an agent to stop is not one. */
+export const isSend = (args: string[]) => args[1] === 'send' && (args[0] === 'orchestration' || (args[0] === 'agent' && !args.includes('--now')))
+/** Whose bot and which chat (null: its main one) a message goes to, whichever way it goes. */
+export const to = (args: string[]) => (args[0] === 'agent' ? `bot:${args[2].replace(/^orca_session_id:/, '').replace(/^(home|garden)-/, '')}` : after(args, '--to'))
+export const chatOf = (args: string[]) => (args[0] === 'agent' ? (/^orca_session_id:(home-|c-home$)/.test(args[2]) ? null : args[2].slice(16)) : after(args, '--chat'))
+export const bodyOf = (args: string[], options: RunOptions) => (args[0] === 'agent' ? args[3] : (options.input ?? ''))
 /** The value of a flag of a CLI call. */
 export const after = (args: string[], flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null)
 export const refused = (code: string, message = code): RunResult => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code, message } }), stderr: '' })
@@ -39,6 +46,8 @@ export type Options = {
   holdTimersFrom?: number
   /** Answers a CLI call itself (undefined: the default answer). */
   cli?: (args: string[], options: RunOptions) => RunResult | Promise<RunResult> | undefined
+  /** The bots' chats, when a test needs them before the worker is up, or across a restart. */
+  chats?: FakeChats
   voice?: Partial<WorkerDeps['voice']>
   /** The worker's own pauses (looking again whether an agent stopped); absent: the clock. */
   sleep?: WorkerDeps['sleep']
@@ -60,6 +69,7 @@ export async function withWalkie(options: Options, body: (w: Awaited<ReturnType<
 
 async function mountWalkie(options: Options = {}) {
   const calls: string[][] = []
+  const chats = options.chats ?? new FakeChats()
   const spoken: string[] = []
   const feedback: string[] = []
   const taps: string[] = []
@@ -83,12 +93,12 @@ async function mountWalkie(options: Options = {}) {
     const verb = args.slice(0, 2).join(' ')
     if (verb === 'bot list') return ok({ bots: options.bots ?? [{ name: 'Orion', specialty: 'Design' }, { name: 'Atlas', specialty: 'Finance butler' }] })
     if (verb === 'bot item') return ok({ items: args.includes('Orion') ? world.items : [] })
-    if (verb === 'bot chats') return ok({ chats: [] })
+    if (verb === 'bot chats') return ok({ chats: [homeOf(after(args, '--bot')!)] })
     if (verb === 'plugin list') return ok({ plugins: [{ key: 'local.walkie', status: 'running' }] })
     if (verb === 'terminal create') return ok({ terminal: { handle: 'term_mail' } })
     if (verb === 'orchestration send') return ok({ messageId: `msg_${++sends}` })
     if (verb === 'orchestration check') return new Promise((resolve) => runOptions.signal?.addEventListener('abort', () => resolve(ok({ messages: [] }))))
-    return ok({})
+    return chats.run(args, runOptions) ?? ok({})
   }
   const stt = {
     recording: false,
@@ -160,8 +170,8 @@ async function mountWalkie(options: Options = {}) {
   const FRONT = { foreground: '99', orcaFront: true }
   const BEHIND = { foreground: '4242', orcaFront: false }
   return {
-    worker, host, world, calls, spoken, feedback, taps, sttCalls, stops, state,
-    sent: () => calls.filter((c) => c[1] === 'send' && c[0] === 'orchestration'),
+    worker, host, world, calls, chats, spoken, feedback, taps, sttCalls, stops, state,
+    sent: () => calls.filter(isSend),
     show: (visible = true) => worker.request('ui.visible', { visible }),
     listening: async () => ((await worker.request('listening.get')) as { on: boolean }).on,
     down: (button: PadButton, where: 'front' | 'behind' = 'front') => onPress({ button, ...(where === 'front' ? FRONT : BEHIND) }),
@@ -190,15 +200,15 @@ async function mountWalkie(options: Options = {}) {
 }
 
 export type Sent = { to: string | null; chat: string | null; id: string | null; body: string }
-/** `orchestration send`, recorded; `answer` decides what Orca says to the n-th one. */
+/** Every send, recorded; `answer` decides what Orca says to the n-th one (undefined: it takes it). `id`: a new one each time, unless it is a repeat. */
 export const sends = (answer: (n: number) => RunResult | Promise<RunResult> | undefined = () => undefined) => {
   const list: Sent[] = []
   return {
     list,
     cli: (args: string[], options: RunOptions) => {
-      if (args[0] !== 'orchestration' || args[1] !== 'send') return undefined
-      list.push({ to: after(args, '--to'), chat: after(args, '--chat'), id: after(args, '--retry-request'), body: options.input ?? '' })
-      return answer(list.length) ?? ok({ messageId: `msg_${list.length}` })
+      if (!isSend(args)) return undefined
+      list.push({ to: to(args), chat: chatOf(args), id: after(args, '--retry-request') ?? `new_${list.length}`, body: bodyOf(args, options) })
+      return answer(list.length)
     }
   }
 }

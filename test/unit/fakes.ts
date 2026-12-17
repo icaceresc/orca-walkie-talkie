@@ -1,5 +1,6 @@
 // Shared fakes for the unit tests: an `orca` CLI the test drives step by step, and storage.
-import type { Ask, Bot, Chat, Mail } from '../../src/bots.ts'
+import { OrcaCli, type Ask, type Bot, type Chat, type ChatRead, type Mail, type TurnWait } from '../../src/bots.ts'
+import { FakeChats, homeOf } from './chats.ts'
 
 export class FakeCliError extends Error {
   code: string
@@ -50,6 +51,8 @@ export function fakeCli() {
   const sent: { from: string; bot: string; subject: string; body: string; chat?: string; id: string }[] = []
   /** The id each send went out under. */
   const requests: (string | undefined)[] = []
+  const chats = new FakeChats()
+  const direct = new OrcaCli({ run: async (args, options) => chats.run(args, options)! })
   const cli = {
     sendGate: null as Gate | null,
     sendErrors: [] as FakeCliError[],
@@ -76,8 +79,22 @@ export function fakeCli() {
     async listChats(bot: string): Promise<Chat[]> {
       log.push(`bot chats ${bot}`)
       if (cli.chatsError) throw cli.chatsError
-      return cli.chats[bot] ?? []
+      return cli.chats[bot] ?? [homeOf(bot)]
     },
+    /** A message straight to a chat; it counts as `sent`, like the mailed ones. */
+    async sendToChat(chat: string, body: string, options: { on?: string; request?: string } = {}): Promise<string> {
+      requests.push(options.request)
+      const bot = chat.replace('home-', '')
+      log.push(`send ${bot} direct`)
+      if (cli.sendGate) await cli.sendGate.promise
+      const error = cli.sendErrors.shift()
+      if (error) throw error
+      const id = await direct.sendToChat(chat, body, options)
+      sent.push({ from: '', bot, subject: '', body, chat, id })
+      return id
+    },
+    waitTurn: (request: string, seconds: number, on?: string, signal?: AbortSignal): Promise<TurnWait> => direct.waitTurn(request, seconds, on, signal),
+    readChat: (chat: string, limit: number): Promise<ChatRead> => direct.readChat(chat, limit),
     async createMailbox(): Promise<string> {
       log.push('create')
       const error = cli.createErrors.shift()
@@ -135,6 +152,8 @@ export function fakeCli() {
   }
   return {
     cli,
+    /** The bots' chats, where the test writes their answers. */
+    chats,
     log,
     sent,
     requests,

@@ -17,7 +17,7 @@ function setup(storage: Record<string, unknown> = {}) {
     cli: f.cli,
     voice: { speaking: false, speak: async () => true, stop() {} },
     store: s.store,
-    settings: { get: async () => ({ autoRead: false, spokenHint: false }), set: async () => {} },
+    settings: { get: async () => ({ autoRead: false }), set: async () => {} },
     setTimer: t.setTimer,
     sleep: instantSleep
   })

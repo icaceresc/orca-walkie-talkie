@@ -26,7 +26,7 @@ const ENUMS: Record<string, readonly string[]> = {
   padFeedback: ['both', 'vibration', 'light', 'off'],
   padIntensity: ['soft', 'medium', 'strong']
 }
-const BOOLS = ['autoRead', 'spokenHint'] as const
+const BOOLS = ['autoRead'] as const
 const RANGES: Record<string, [number, number]> = { rate: [-50, 100], volume: [0, 100] }
 
 const isBotName = (name: unknown): name is string => typeof name === 'string' && name.trim() !== '' && name.length <= 80 && !/[\u0000-\u001f]/.test(name)
