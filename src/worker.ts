@@ -23,6 +23,12 @@ import { piperInstalled, piperSynth } from './speech/piper.ts'
 export const PLUGIN_ID = 'walkie'
 export const PANEL_ID = 'walkie'
 /**
+ * The manifest's status bar item. It is there only because Orca starts a plugin's worker by itself,
+ * and keeps it running, when the plugin has one: without it the controller is dead until the panel
+ * opens. Nobody is meant to see it, so the worker hides it on start and never touches it again.
+ */
+export const KEEP_ALIVE_ITEM = 'keep-alive'
+/**
  * One key press can reach both the panel's own keys and Orca's shortcut. Talk, Listen and bot
  * switching run once per action within this; Send needs nothing more (its lock and the cleared
  * draft make a second press a no-op).
@@ -101,6 +107,9 @@ let currentPadLock: PadLockPort | null = null
 
 export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message: string) => void) => WorkerDeps) {
   return async function activate(orca: OrcaWorkerApi): Promise<void> {
+    void orca.host
+      .call('statusBar.update', { id: KEEP_ALIVE_ITEM, visible: false })
+      .catch((error) => orca.log(`status bar item not hidden: ${(error as Error).message}`))
     let core: WalkieCore | null = null
     const deps = makeDeps(orca, (message) => core?.showNotice(message))
     const now = deps.now ?? Date.now

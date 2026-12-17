@@ -1,7 +1,7 @@
 // The Orca adapter (src/worker.ts) over Orca's mock host (`orca plugin test`): commands, panel
 // requests and posts, storage and settings. The CLI and the voice are fakes.
 import { FakeChats, homeOf } from '../unit/chats.ts'
-import { assert, mockHost, mountWorker as mountRaw, test } from 'orca/testing'
+import { assert, hostError, mockHost, mountWorker as mountRaw, test } from 'orca/testing'
 import { OrcaCli, type RunOptions, type RunResult } from '../../src/bots.ts'
 import type { WalkieState, SendOutcome } from '../../src/protocol.ts'
 import type { HotkeyPress } from '../../src/hotkey.ts'
@@ -110,6 +110,30 @@ test('panel requests and commands reach the core; state goes to panels', async (
   assert.equal(await worker.command('toggleAutoRead'), 'Auto-read off')
   assert.equal(t.host.data().settings.autoRead, false)
   assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('the status bar item that keeps the worker running is hidden on start, and nothing shows or changes it', async () => {
+  const t = setup()
+  const worker = await mount(t.main, { host: t.host })
+  const hidden = [{ id: 'keep-alive', visible: false }]
+  assert.equal(t.host.calls[0]?.method, 'statusBar.update', 'the first thing it asks Orca')
+  assert.deepEqual(t.host.callsOf('statusBar.update'), hidden)
+  await worker.request('ui.locale', { locale: 'es-AR' })
+  await worker.request('send', { text: 'Hola Orion', revision: 1 })
+  for (const id of ['talk', 'send', 'listen', 'cancel', 'previousBot', 'nextBot', 'toggleAutoRead']) await worker.command(id)
+  await new Promise((r) => setTimeout(r, 310))
+  await worker.request('bot.step', { delta: 1 })
+  assert.deepEqual(t.host.callsOf('statusBar.update'), hidden)
+  await worker.deactivate()
+})
+
+test('a status bar item that cannot be hidden is logged and the plugin goes on', async () => {
+  const t = setup()
+  const host = mockHost({ settings: { volume: 15 }, results: { 'statusBar.update': () => { throw hostError('unavailable', 'this Orca has no status bar') } } })
+  const worker = await mount(t.main, { host })
+  assert.ok(worker.logs.some((line) => /status bar item not hidden: .*no status bar/.test(line)), worker.logs.join('\n'))
+  assert.equal(((await worker.request('state.get')) as WalkieState).selected, 'Orion')
   await worker.deactivate()
 })
 

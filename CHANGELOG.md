@@ -21,7 +21,7 @@ The whole conversation from the controller, with no keyboard. It needs Orca 1.4.
 - A long answer is read in its main part; Triangle goes on with the rest.
 - Reading speed in the panel: 1, 1.25, 1.5 and 2 times.
 - The panel's icon in Orca's sidebar is the real outline of the logo, no longer a drawing made of small squares. At that size the four buttons are one hole, so it stays sharp.
-- The button in Orca's bottom status bar is gone. The panel shows the bot and what it is doing, and the Talk command stays.
+- The button in Orca's bottom status bar no longer shows. The panel says the bot and what it is doing, and the Talk command stays. The plugin still declares the item, hidden as soon as it starts: Orca needs it to start the plugin on its own and keep the controller working with the panel closed.
 - The panel shows the microphone in use, how long a slow bot has been working, and a map of the buttons ("?").
 - Fix: a controller that disconnects, or a microphone that is unplugged, closes the recording and keeps the words. A recording never passes two minutes. A microphone that does not open is named.
 

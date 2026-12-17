@@ -18,7 +18,7 @@ test('the panel logo is the full vector, with no pixel-grid copy', () => {
   assert.deepEqual(pixelCopies, [])
 })
 
-const { contributes } = JSON.parse(readFileSync(path.join(root, 'orca-plugin.json'), 'utf8')) as { contributes: { panels: { icon: { path: string; viewBox: string; mode: string } }[]; statusBarItems?: unknown; commands: { id: string }[] } }
+const { main, contributes } = JSON.parse(readFileSync(path.join(root, 'orca-plugin.json'), 'utf8')) as { main?: string; contributes: { panels: { icon: { path: string; viewBox: string; mode: string } }[]; statusBarItems?: { id: string }[]; commands: { id: string }[] } }
 /** Drawn with horizontal and vertical steps only: the squares of a pixel grid. */
 const squares = (d: string) => !/[lcsqta]/i.test(d)
 
@@ -30,8 +30,8 @@ test('the sidebar icon is the outline of the logo, not a drawing made of squares
   assert.equal(icon.mode, 'fill')
 })
 
-test('nothing is added to the status bar; Talk is still a command', () => {
-  assert.equal(contributes.statusBarItems, undefined)
-  assert.doesNotMatch(readFileSync(path.join(root, 'src', 'worker.ts'), 'utf8'), /statusBar/)
+test('the manifest has main and a status bar item: without both, Orca does not start the worker by itself and the controller is dead until the panel opens', () => {
+  assert.equal(main, 'src/worker.ts')
+  assert.deepEqual(contributes.statusBarItems?.map((item) => item.id), ['keep-alive'])
   assert.ok(contributes.commands.some((c) => c.id === 'talk'))
 })

@@ -76,6 +76,7 @@
         "title": "Walkie Talkie for Orca: Toggle auto-read"
       }
     ],
+    "statusBarItems": [{ "id": "keep-alive", "text": "Walkie" }],
     "settings": [
       {
         "key": "language",
