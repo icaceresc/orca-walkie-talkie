@@ -17,7 +17,8 @@ Windows · local Whisper · optional DualSense</p>
 
 Walkie Talkie for Orca is a plugin for [Orca](https://orca.dev). It puts a walkie-talkie for your Bots in the
 right sidebar: the microphone records, Whisper turns your voice into text on your own PC, the text
-goes to the bot you picked, and the answer is read aloud in the bot's own voice.
+goes to the bot you picked as a message in its chat, and the answer is read aloud in the bot's own
+voice. The panel shows what the bot wrote there, word for word.
 
 ## The cycle
 
@@ -30,7 +31,9 @@ goes to the bot you picked, and the answer is read aloud in the bot's own voice.
 4. **Circle** always names what it does right now: *Discard* while recording, *Silence* while an
    answer is read, *Delete* with an unsent message. With nothing to do it is dimmed.
 5. **Listen**: the answer is read aloud when it arrives (Auto-read), or again on demand. A long one
-   is read in its main part, and Triangle goes on with the rest. The panel sets the speed.
+   is read in its main part, and Triangle goes on with the rest. The panel sets the speed. On screen
+   the answer is always whole, with its format; if the bot wrote several texts in its turn, all of
+   them are shown in order and the last one is read.
 6. **Answer a bot's question with the D-pad and Cross.** When a bot asks you something in Orca,
    the panel shows the options and reads the question aloud (with Auto-read on). The recommended
    option starts highlighted. **Up / down** move between the options, **left / right** change to
@@ -76,7 +79,8 @@ makes them for what you see. If the question or the chat closed, nothing is sent
 question is on screen those words wait aside and Cross answers the question. With no question on screen, the Cross
 after that notice sends them to the same bot as a message; a restart, or another bot, chat or question, makes the panel
 tell you again first. A message that could not be sent comes back to the box, and for 0.6 seconds no press sends or
-deletes it. If Orca did not confirm it, the panel says it may have arrived.
+deletes it. If Orca did not confirm it, the plugin looks for it in the bot's chat: if it is there, its answer is
+waited for; if it is not, you can send it again. While Orca cannot tell, the panel says so and it does not go out again.
 
 Conditions: all the buttons except the touchpad act only while Orca is in front (L1 and R1 too). Pressing the touchpad while recording stops the recording and keeps what was heard in the message box. The touchpad needs
 the open/close key (F13 or the free one the panel names) to be registered. Cross answers a bot's
@@ -103,7 +107,7 @@ overlay is open** turns it on.
 ## Requirements
 
 - **Windows 10 or 11** with Windows PowerShell 5.1 (built in).
-- **Orca 1.4.282 or newer** (desktop app) with at least one Orca Bot.
+- **Orca 1.4.311 or newer** (desktop app) with at least one Orca Bot.
 - **Python 3.10 or newer**, for the local engines (see Install).
 - **Whisper, local**: large-v3-turbo through [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
   about 1.6 GB. It runs on an NVIDIA GPU with 6 GB or more, or on the CPU. With it, your voice is
@@ -132,7 +136,7 @@ The scripts below (local engines, DualSense helper) are not part of what the cat
 them from a clone of this repository (the command above), whichever way you installed the plugin.
 
 Approve what it prints. It asks for its own storage and settings, `workspace:read` to open its
-reply mailbox in the workspace in front, and `workspace:write` to hide the right sidebar when the
+reply mailbox (only for a bot's questions) in the workspace in front, and `workspace:write` to hide the right sidebar when the
 open/close key closes the panel. Open the **Walkie Talkie for Orca** panel (bot icon) in the right sidebar.
 
 Then, once, install the local engines (Whisper and the offline voice):
@@ -230,8 +234,7 @@ Settings → Plugins → Walkie Talkie for Orca.
   plugin's own manifest.
 - **Open key with another app in front**: the overlay over it (default) or bring Orca forward.
 - **Where messages land**: the bot's Home Chat (default) or one dedicated Walkie chat per bot.
-- **Read answers aloud automatically**, and **Tell the bot its answer will be read aloud** (one
-  short line asking for a short, plain answer).
+- **Read answers aloud automatically**.
 - **How your words are captured**: local Whisper (default) or Windows voice typing. **Language you
   speak**: Spanish or English automatically, or one of them.
 - **Voice engine**: Edge neural voices (default) or Windows voices. **Speaking rate**, **Volume**.
@@ -241,11 +244,17 @@ Settings → Plugins → Walkie Talkie for Orca.
 
 ## How it works
 
-Orca's plugin API has no bot methods, so the worker drives the `orca` CLI (`orca bot list`,
-`orca orchestration send --to bot:<name>`). Answers come back by mail to a small terminal tab
-titled "Walkie Talkie for Orca", opened while an answer is pending and kept for one
-hour after the last one (or ten answers to the same message), because a bot may say "on it" first and send the result later; keep it
-open while you wait. A PowerShell helper plays the audio, another owns the global keys, and a
+Orca's plugin API has no bot methods, so the worker drives the `orca` CLI. What you say or write goes
+into the bot's chat as a message of yours (`orca agent send`), with nothing added; `orca agent wait`
+says when its turn ends and `orca agent read` gives what it wrote. For one hour after an answer the
+chat is looked at again, because a bot may say "on it" first and write the result later.
+
+Two things still go by mail (`orca orchestration send`): your answer to a bot's question, and the first
+message to a bot that has no chat yet. For those a small terminal tab titled "Walkie Talkie for Orca"
+opens, and stays up to one hour after the last reply; keep it open while you wait.
+
+Orca gives a plugin the newest part of a chat only. If a bot writes a very long turn, the panel may miss
+its first texts: they are in its chat. A PowerShell helper plays the audio, another owns the global keys, and a
 Python process records the microphone and runs Whisper (unloaded after 10 minutes idle). The cycle
 logic (`src/core.ts`) has no Orca imports.
 

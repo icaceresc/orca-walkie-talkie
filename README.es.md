@@ -17,7 +17,8 @@ Windows · Whisper local · DualSense opcional</p>
 
 Walkie Talkie for Orca es un plugin de [Orca](https://orca.dev). Pone un walkie-talkie para tus Bots en la
 barra lateral derecha: el micrófono graba, Whisper convierte tu voz en texto en tu propia PC, el
-texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese bot.
+texto va al bot que elegiste como un mensaje en su chat y la respuesta se lee en voz alta con la voz
+de ese bot. El panel muestra lo que el bot escribió ahí, palabra por palabra.
 
 ## El ciclo
 
@@ -31,6 +32,8 @@ texto va al bot que elegiste y la respuesta se lee en voz alta con la voz de ese
    se lee una respuesta, *Borrar* con un mensaje sin enviar. Sin nada que hacer, está apagado.
 5. **Escuchar**: la respuesta se lee sola al llegar (lectura automática), o de nuevo cuando quieras.
    De una larga se lee lo principal, y el Triángulo sigue con el resto. La velocidad se elige en el panel.
+   En pantalla la respuesta está siempre entera, con su formato; si el bot escribió varios textos en su
+   turno, se muestran todos en orden y se lee el último.
 6. **Respondé la pregunta de un bot con la cruceta y la Cruz.** Cuando un bot te pregunta algo en
    Orca, el panel muestra las opciones y lee la pregunta en voz alta (con la lectura automática
    activa). La opción recomendada empieza marcada. **Arriba / abajo** mueven entre las opciones,
@@ -76,7 +79,8 @@ pasa a lo que ves. Si la pregunta o el chat se cerró, no se envía nada y el pa
 pregunta a la vista, esas palabras esperan a un lado y la Cruz responde la pregunta. Sin pregunta a la vista, la Cruz que
 sigue al aviso se las manda al mismo bot como mensaje; un reinicio, u otro bot, chat o pregunta, hace que el panel avise
 de nuevo antes. Un mensaje que no pudo salir vuelve a la caja, y durante 0,6 segundos ningún botón lo envía ni lo borra.
-Si Orca no lo confirmó, el panel dice que pudo haber llegado.
+Si Orca no lo confirmó, el plugin lo busca en el chat del bot: si está, espera su respuesta; si no está, podés
+enviarlo de nuevo. Mientras Orca no sepa decirlo, el panel lo avisa y el mensaje no sale otra vez.
 
 Condiciones: todos los botones salvo el touchpad actúan solo con Orca al frente (L1 y R1 también). Apretar el touchpad mientras grabás detiene la grabación y deja lo escuchado en la caja de mensaje. El touchpad
 necesita que la tecla de abrir/cerrar (F13, o la libre que nombra el panel) esté registrada. La
@@ -103,7 +107,7 @@ abierta** lo activa.
 ## Requisitos
 
 - **Windows 10 u 11** con Windows PowerShell 5.1 (viene incluido).
-- **Orca 1.4.282 o más nuevo** (aplicación de escritorio) con al menos un Bot de Orca.
+- **Orca 1.4.311 o más nuevo** (aplicación de escritorio) con al menos un Bot de Orca.
 - **Python 3.10 o más nuevo**, para los motores locales (ver Instalación).
 - **Whisper, local**: large-v3-turbo con [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
   unos 1,6 GB. Corre en una GPU NVIDIA de 6 GB o más, o en la CPU. Con él, tu voz se convierte en
@@ -133,7 +137,7 @@ catálogo: corrélos desde un clon de este repositorio (el comando de arriba), s
 instalaste el plugin.
 
 Aprobá lo que muestra. Pide su propio almacenamiento y ajustes, `workspace:read` para abrir su
-buzón de respuestas en el espacio de trabajo al frente, y `workspace:write` para ocultar la barra
+buzón de respuestas (solo para las preguntas de un bot) en el espacio de trabajo al frente, y `workspace:write` para ocultar la barra
 lateral derecha cuando la tecla de abrir/cerrar cierra el panel. Abrí el panel **Walkie Talkie for Orca**
 (ícono de bot) en la barra lateral derecha.
 
@@ -234,8 +238,7 @@ Ajustes → Plugins → Walkie Talkie for Orca.
   traduce el manifiesto de un plugin.
 - **Open key with another app in front**: la capa sobre la aplicación (por defecto) o traer Orca al frente.
 - **Dónde caen los mensajes**: el Home Chat del bot (por defecto) o un chat Walkie dedicado por bot.
-- **Leer las respuestas en voz alta automáticamente**, y **Avisarle al bot que su respuesta se
-  leerá en voz alta** (una línea corta que pide una respuesta breve y simple).
+- **Leer las respuestas en voz alta automáticamente**.
 - **Cómo se captan tus palabras**: Whisper local (por defecto) o dictado de Windows. **Idioma que
   hablás**: español o inglés automático, o uno de los dos.
 - **Motor de voz**: voces neuronales de Edge (por defecto) o voces de Windows. **Velocidad**,
@@ -246,11 +249,19 @@ Ajustes → Plugins → Walkie Talkie for Orca.
 
 ## Cómo funciona
 
-La API de plugins de Orca no tiene métodos de bots, así que el worker maneja la CLI `orca`
-(`orca bot list`, `orca orchestration send --to bot:<nombre>`). Las respuestas vuelven por correo a
-una pestaña de terminal chica titulada "Walkie Talkie for Orca", que se abre mientras hay una respuesta
-pendiente y se queda una hora después de la última (o hasta diez respuestas al mismo mensaje), porque un bot puede decir
-«ya lo miro» y mandar el resultado después; dejala abierta mientras esperás. Un ayudante de
+La API de plugins de Orca no tiene métodos de bots, así que el worker maneja la CLI `orca`. Lo que decís
+o escribís entra en el chat del bot como un mensaje tuyo (`orca agent send`), sin nada agregado;
+`orca agent wait` avisa cuándo termina su turno y `orca agent read` da lo que escribió. Durante una hora
+después de una respuesta se vuelve a mirar el chat, porque un bot puede decir «ya lo miro» y escribir el
+resultado después.
+
+Dos cosas siguen yendo por correo (`orca orchestration send`): tu respuesta a la pregunta de un bot y el
+primer mensaje a un bot que todavía no tiene chat. Para eso se abre una pestaña de terminal chica
+titulada "Walkie Talkie for Orca", que se queda hasta una hora después de la última respuesta; dejala
+abierta mientras esperás.
+
+Orca le da a un plugin solo la parte más nueva de un chat. Si un bot escribe un turno muy largo, al panel
+le pueden faltar los primeros textos: están en su chat. Un ayudante de
 PowerShell reproduce el audio, otro tiene las teclas globales, y un proceso de Python graba el
 micrófono y corre Whisper (se descarga de memoria tras 10 minutos sin uso). La lógica del ciclo
 (`src/core.ts`) no importa nada de Orca.
