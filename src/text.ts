@@ -147,26 +147,6 @@ function splitLong(sentence: string, max: number): string[] {
   return out
 }
 
-const LEAD_SENTENCES = 3
-const LEAD_MAX = 450
-/** A rest shorter than this is not worth a press of its own. */
-const REST_MIN = 80
-
-/** The main part of a long answer (`speakable` text), read first, and the rest; a short answer has no rest. */
-export function leadOf(text: string): { lead: string; rest: string } {
-  let cut = 0
-  let sentences = 0
-  for (const stop of text.matchAll(/[.!?…]+["')\]»”]*(?=\s)/g)) {
-    const end = stop.index + stop[0].length
-    if (end > LEAD_MAX) break
-    cut = end
-    if (++sentences === LEAD_SENTENCES) break
-  }
-  if (!cut && text.length > LEAD_MAX) cut = splitLong(text, LEAD_MAX)[0].length
-  const rest = cut ? text.slice(cut).trim() : ''
-  return rest.length < REST_MIN ? { lead: text, rest: '' } : { lead: text.slice(0, cut).trim(), rest }
-}
-
 /** The first words of a message, for a mail subject. */
 export function subjectOf(text: string, maxWords = 8, maxChars = 60): string {
   const words = text.replace(/\s+/g, ' ').trim().split(' ').slice(0, maxWords)

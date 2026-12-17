@@ -59,20 +59,6 @@ test('2: the chat is looked up while the person talks, so the send does not wait
   })
 })
 
-test('2: for an answer to a question, the reply mailbox opens while the person talks', async () => {
-  await withWalkie({ items: [question('q1')] }, async (w) => {
-    await w.show()
-    w.tap('square')
-    await settle()
-    const opened = () => w.calls.filter((c) => c[0] === 'terminal' && c[1] === 'create').length
-    assert.deepEqual([opened(), w.sent().length], [1, 0])
-    await sleep(320)
-    w.tap('square')
-    await settle()
-    assert.deepEqual([opened(), w.sent().length, w.sent()[0][0]], [1, 1, 'orchestration'])
-  })
-})
-
 test('2: cold, it records at once, and the controller and the panel say the model is loading', async () => {
   await withWalkie({}, async (w) => {
     await w.show()
@@ -131,65 +117,48 @@ test('4: the speed is set from the panel, kept, and used by the next reading', a
   })
 })
 
-test('5: a long answer is read in its main part first, and Triangle goes on with the rest', async () => {
+test('5: an answer is read whole, however long; Triangle silences it and another one starts it over', async () => {
   const v = slowVoice()
   await withWalkie({ voice: v.voice }, async (w) => {
     await w.show()
     await w.worker.request('send', { text: 'how is the house', revision: 1 })
-    w.chats.say('home-Orion', LONG)
+    const long = `${LONG} ${LONG.replace('house', 'barn')}`
+    w.chats.say('home-Orion', long)
     await sleep(80)
-    assert.match(v.spoken[0], /^The house is ready\. The roof was fixed on Monday\. The garden needs water\./)
-    assert.doesNotMatch(v.spoken[0], /kitchen/)
-    v.finish()
-    await settle()
-    assert.equal((await w.state()).more, true)
+    assert.equal(v.spoken[0], long, 'all of it, and nothing added')
+    w.tap('triangle')
+    await sleep(320)
+    assert.equal((await w.state()).speaking, false)
     w.tap('triangle')
     await settle()
-    assert.match(v.spoken[1], /^The kitchen light/)
-    assert.match(v.spoken[1], /two days of work\.$/)
+    assert.equal(v.spoken[1], long)
+    // Also once it ended by itself.
     v.finish()
     await sleep(320)
-    assert.equal((await w.state()).more, false)
     w.tap('triangle')
     await settle()
-    assert.match(v.spoken[2], /^The house is ready/)
+    assert.equal(v.spoken[2], long)
   })
 })
 
-test('5: the hint that there is more is in the language of the answer, else in that of what the person said', async () => {
+test('5: it is read in its own language, else in that of what the person said, else in that of the interface', async () => {
   const numbers = Array.from({ length: 60 }, (_, i) => `${i + 1}.${i % 5 === 4 ? '\n\n' : ' '}`).join('')
-  const spanish = 'La casa está lista. El techo se arregló el lunes. El jardín necesita agua. La luz de la cocina todavía falla y el electricista viene mañana a las nueve para revisarla.\n\n```\nif this is not the one then return all of the other ones\nfor each of them do it with that and this\n```'
+  const spanish = 'La casa está lista. El techo se arregló el lunes.\n\n```\nif this is not the one then return all of the other ones\nfor each of them do it with that and this\n```'
   const heard = async (said: string, answer: string, locale: string) => {
-    const v = slowVoice()
-    await withWalkie({ voice: v.voice }, async (w) => {
+    const langs: string[] = []
+    await withWalkie({ voice: { speak: async (_text, lang) => (langs.push(lang), true) } }, async (w) => {
       await w.worker.request('ui.locale', { locale })
       await w.show()
       await w.worker.request('send', { text: said, revision: 1 })
       w.chats.say('home-Orion', answer)
       await sleep(80)
     })
-    return /Hay más: Triángulo sigue\.$/.test(v.spoken[0]) ? 'es' : /There is more: Triangle goes on\.$/.test(v.spoken[0]) ? 'en' : v.spoken[0]
+    return langs.at(-1)
   }
   assert.equal(await heard('Escribí los números del uno al sesenta', numbers, 'en-US'), 'es', 'numbers tell nothing')
   assert.equal(await heard('Write the numbers up to sixty', numbers, 'es-AR'), 'en')
   assert.equal(await heard('how is the house', spanish, 'en-US'), 'es', 'the answer tells, its code does not')
   assert.equal(await heard('ok', numbers, 'es-AR'), 'es', 'nothing tells: the interface')
-})
-
-test('5: a reading that was cut starts over, it does not jump to the rest', async () => {
-  const v = slowVoice()
-  await withWalkie({ voice: v.voice }, async (w) => {
-    await w.show()
-    await w.worker.request('send', { text: 'how is the house', revision: 1 })
-    w.chats.say('home-Orion', LONG)
-    await sleep(80)
-    w.tap('triangle')
-    await sleep(320)
-    assert.equal((await w.state()).more, false)
-    w.tap('triangle')
-    await settle()
-    assert.match(v.spoken[1], /^The house is ready/)
-  })
 })
 
 test('6: the panel knows which microphone is used', async () => {

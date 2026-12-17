@@ -30,10 +30,10 @@ voice. The panel shows what the bot wrote there, word for word.
    already in the box. Triangle while recording stops and keeps the text without sending.
 4. **Circle** always names what it does right now: *Discard* while recording, *Silence* while an
    answer is read, *Delete* with an unsent message. With nothing to do it is dimmed.
-5. **Listen**: the answer is read aloud when it arrives (Auto-read), or again on demand. A long one
-   is read in its main part, and Triangle goes on with the rest. The panel sets the speed. On screen
-   the answer is always whole, with its format; if the bot wrote several texts in its turn, all of
-   them are shown in order and the last one is read.
+5. **Listen**: the answer is read aloud when it arrives (Auto-read), whole, or again on demand:
+   Triangle silences it, and again starts it over. The panel sets the speed. On screen there is
+   always the last text of the chat you are on, whole and with its format, also if you never spoke
+   to it from here. Changing bot or chat shows it without reading it aloud.
 6. **Answer a bot's question with the D-pad and Cross.** When a bot asks you something in Orca,
    the panel shows the options and reads the question aloud (with Auto-read on). The recommended
    option starts highlighted. **Up / down** move between the options, **left / right** change to
@@ -43,8 +43,8 @@ voice. The panel shows what the bot wrote there, word for word.
    is marked as recommended, Cross asks you to move first: nothing is chosen blind.
    **Square** answers the question on screen by voice: whatever you say goes as the answer to that
    question, in the chat where it was asked. **Circle held** for 0.6 seconds says no. Only the
-   question on screen can be answered: with the panel closed no press answers anything. The bot receives the answer as a message in that chat;
-   Orca keeps the item in *Needs you* until the bot itself moves it (no command was found for a plugin
+   question on screen can be answered: with the panel closed no press answers anything. The bot receives the answer as a message in that chat, and what
+   it writes there is what you see and hear; Orca keeps the item in *Needs you* until the bot itself moves it (no command was found for a plugin
    to answer the card as the owner does with its quick replies).
 
 The panel shows one step at a time (Escuchando, Transcribiendo, Pensando, Hablando) with one colour
@@ -136,7 +136,7 @@ The scripts below (local engines, DualSense helper) are not part of what the cat
 them from a clone of this repository (the command above), whichever way you installed the plugin.
 
 Approve what it prints. It asks for its own storage and settings, `workspace:read` to open its
-reply mailbox (only for a bot's questions) in the workspace in front, and `workspace:write` to hide the right sidebar when the
+reply mailbox (only for a bot or a question with no open chat) in the workspace in front, and `workspace:write` to hide the right sidebar when the
 open/close key closes the panel. Open the **Walkie Talkie for Orca** panel (bot icon) in the right sidebar.
 
 Then, once, install the local engines (Whisper and the offline voice):
@@ -240,6 +240,8 @@ Settings → Plugins → Walkie Talkie for Orca.
 - **Voice engine**: Edge neural voices (default) or Windows voices. **Speaking rate**, **Volume**.
 - **A voice per bot**: pick it in the panel under the bot's name; there are fourteen Spanish
   voices, each paired with an English one of the same gender.
+- **The picture of a bot on a paired server** is not on this computer: put a copy in
+  `%LOCALAPPDATA%\walkie\avatars\<name>@<server>.png` (also jpg or webp).
 - **DualSense feedback** and **vibration strength**.
 
 ## How it works
@@ -249,12 +251,13 @@ into the bot's chat as a message of yours (`orca agent send`), with nothing adde
 says when its turn ends and `orca agent read` gives what it wrote. For one hour after an answer the
 chat is looked at again, because a bot may say "on it" first and write the result later.
 
-Two things still go by mail (`orca orchestration send`): your answer to a bot's question, and the first
-message to a bot that has no chat yet. For those a small terminal tab titled "Walkie Talkie for Orca"
+Your answer to a bot's question goes the same way, to the chat that asked it. Two things still go by mail
+(`orca orchestration send`): the first message to a bot that has no chat yet, and the answer to a question
+whose chat is closed or that Orca does not list. For those a small terminal tab titled "Walkie Talkie for Orca"
 opens, and stays up to one hour after the last reply; keep it open while you wait.
 
-Orca gives a plugin the newest part of a chat only. If a bot writes a very long turn, the panel may miss
-its first texts: they are in its chat. A PowerShell helper plays the audio, another owns the global keys, and a
+Orca gives a plugin the newest part of a chat only. If the last text of a chat is further back, behind a
+very long run of tools, the panel says it could not read it: it is in its chat. A PowerShell helper plays the audio, another owns the global keys, and a
 Python process records the microphone and runs Whisper (unloaded after 10 minutes idle). The cycle
 logic (`src/core.ts`) has no Orca imports.
 

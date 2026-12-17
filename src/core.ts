@@ -7,10 +7,10 @@
  */
 import { randomUUID } from 'node:crypto'
 import { botKey, CliError, UNSURE_CODES, type AgentPlace, type Ask, type Bot, type BotList, type Chat } from './bots.ts'
-import { Turns, type Place, type TurnAnswer, type TurnsCli } from './turns.ts'
-import { Mailbox, sleep, type AskRequest, type MailboxCli, type StorePort, type StoredAnswer, type Timer } from './mailbox.ts'
+import { Turns, type LastText, type Place, type TurnsCli } from './turns.ts'
+import { Mailbox, sleep, type AskRequest, type MailboxCli, type StorePort, type Timer } from './mailbox.ts'
 import { Box, sameAim, type Aim, type Retry, type Words } from './box.ts'
-import { detectLang, leadOf, speakable, subjectOf, type Lang } from './text.ts'
+import { detectLang, speakable, subjectOf, type Lang } from './text.ts'
 import { edgeVoice, isVoice, sampleFor, VOICES, voiceFor, type VoiceOption } from './voices.ts'
 import { resolveLang, t, type LanguageSetting } from '../panel/i18n.ts'
 
@@ -56,16 +56,16 @@ export type AskView = {
   /** Cross can confirm: the chat to answer in is known and the current decision has options. */
   canAccept: boolean
 }
-/** The chat the next message goes to: its title and place among the bot's open chats (`total` 0: not read yet). */
-export type ChatView = { title: string; home: boolean; index: number; total: number }
+/** The chat on screen, where the next message goes: its title and place among the bot's open chats (`total` 0: not read yet). `id` null: the main one. */
+export type ChatView = { id: string | null; title: string; home: boolean; index: number; total: number }
 /**
  * Who the words in the box (or being said) are for. `elsewhere`: not what is on screen now.
  * `lost`: the question or the chat is gone; a Cross after the notice sends them to the same bot as a
  * message. `aside`: and a question is on screen, so a Cross acts on that one, not on these words.
  */
 export type DraftFor = { bot: string; server: string | null; chat: string | null; answers: boolean; elsewhere: boolean; lost: 'question' | 'chat' | null; aside: boolean }
-/** The last answer of a bot, as it arrived (Markdown). */
-export type AnswerView = { text: string; subject: string; at: number }
+/** The last text of the bot in the chat on screen, whole (Markdown). `arrived`: it answers something said from here. */
+export type AnswerView = { text: string; at: number; arrived: boolean }
 /** Talk: the UI shows itself and focuses its message box (dictation is the person's Win+H). */
 export type FocusRequest = { at: number }
 /** `answered`/`picked`: the words answered the open question (all of it / one decision of it); `changed`: it is no longer the one they were meant for, so they stay in the box; `returned`: the message in the box came back an instant ago. */
@@ -83,6 +83,10 @@ export type AnswerOutcome = 'answered' | 'picked' | 'ticked' | 'none' | 'no-reco
 export type StopOutcome = { outcome: 'stopped' | 'asked' | 'unconfirmed' | 'unsupported' | 'idle' | 'failed' | 'no-bot'; bot: string; error?: string }
 /** The D-pad on a question: left/right change the decision, up/down the option. */
 export type AskDirection = 'left' | 'right' | 'up' | 'down'
+/** What a chat said last; `mailed`: it came as mail, and stays until the chat says something other than `over`. */
+type ChatText = { text: string; asked: Lang | null; at: number; arrived: boolean; mailed?: boolean; over?: string | null }
+/** An answer to read aloud: of which bot and chat (null: its main one). */
+type Reading = { bot: string; chat: string | null; title: string; text: string; asked: Lang | null }
 /** Where the person is in an open question. */
 type AskNav = { eventId: string; bot: string; current: number; cursor: number[]; picks: (string[] | null)[]; ticked: number[][]; spoken: Record<number, Words>; retry?: Retry }
 
@@ -107,6 +111,9 @@ export type WalkieState = {
   /** One plain sentence about `status` ("Waiting for Orion…", or an error's reason). */
   detail: string
   answer: AnswerView | null
+  /** The chat on screen is being read (`answer` is then what it said before, if known), or could not be read. */
+  reading: boolean
+  unread: boolean
   /** The selected bot's open question to its owner, if any. */
   ask: AskView | null
   /** The voices to choose from. */
@@ -117,8 +124,6 @@ export type WalkieState = {
   waitingSince: number | null
   /** What Orca says the agent of that bot is doing (`working`, `done`…); null: not asked yet. */
   agent: string | null
-  /** Triangle goes on with the rest of the selected bot's answer (only its main part was read). */
-  more: boolean
   /** The speaking rate, in percent over normal (0, 25, 50, 100). */
   rate: number
   /** The microphone Talk records from; empty until the transcriber says it. */
@@ -283,6 +288,9 @@ function askLine(bot: string, ask: Ask, lang: Lang): string {
   return `${bot} ${t(lang, 'say.asks')}: ${body}${tail}`
 }
 
+/** Names a chat of a bot (null: its main one) among all. */
+const slot = (bot: string, chat: string | null) => `${bot}\n${chat ?? ''}`
+
 export class WalkieCore {
   private bots: Bot[] = []
   private selected: string | null = null
@@ -327,8 +335,20 @@ export class WalkieCore {
   private chatPick: Record<string, { id: string; title: string }> = {}
   /** A change of chat waiting for the list of chats; `aim`: of the words that started meanwhile. */
   private chatStep: { bot: string; done: Promise<void>; aim?: Aim } | null = null
-  /** The part of each bot's answer that was not read yet (Triangle goes on with it). */
-  private rest: Record<string, { text: string; lang: Lang }> = {}
+  /** The main chat of each bot as Orca last listed it, and when. */
+  private mains: Record<string, { id: string | null; at: number }> = {}
+  /** The last text of each chat that was read, by `slot`; null: it has none. */
+  private texts: Record<string, ChatText | null> = {}
+  /** Per chat: the newest read whose result was kept. */
+  private textApplied: Record<string, number> = {}
+  /** The reads the screen waits for, by chat; the chats whose last one failed; the ones being looked at again quietly. */
+  private readonly loading = new Map<string, Promise<void>>()
+  private readonly unread = new Set<string>()
+  private readonly glancing = new Set<string>()
+  /** The chat on screen when a read was last started for it, and whether Triangle waits for one. */
+  private shownSlot: string | null = null
+  private wantsReading = false
+  private loaded = false
   private mic = ''
   /** What Orca last said of the agent of a bot whose answer is awaited. */
   private agents: Record<string, string | null> = {}
@@ -350,14 +370,14 @@ export class WalkieCore {
   private dictating = false
   private deferred: { text: string; lang: Lang; bot: string | null; voiceBot: string | null; valid?: () => boolean }[] = []
   /** Answers that arrived while the owner dictated: read, with the then-current naming, afterwards. */
-  private deferredAnswers: { bot: string; text: string; asked?: Lang }[] = []
+  private deferredAnswers: Reading[] = []
   private pollTimer: Timer | null = null
   private botsTimer: Timer | null = null
   private againTimer: Timer | null = null
   private pollCursor = 0
   private polls = 0
   private readonly setTimer: (fn: () => void, ms: number) => Timer
-  /** Messages go straight to the bot's chat; the mailbox is for answering its questions. */
+  /** Messages go straight to the bot's chat; the mailbox is for what has no open chat to go to. */
   private readonly turns: Turns
   private readonly mailbox: Mailbox
   /** Where what is being said will go, looked up while it is said. */
@@ -384,7 +404,11 @@ export class WalkieCore {
       now: this.now,
       sleep: deps.sleep,
       events: {
-        answer: (bot, answer) => this.onAnswer(bot, answer),
+        answer: (turn, { text, asked, last, order, id }) => {
+          const chat = this.chatOf(turn.bot, turn.aim.chat?.id ?? null)
+          this.keepText(slot(turn.bot, chat), last.text === null ? { text, asked } : last, order)
+          this.onAnswer({ bot: turn.bot, chat, title: turn.aim.chat?.title ?? '', text, asked }, id)
+        },
         silent: (bot) => {
           this.showNotice(t(this.ui, 'notice.silent', { bot: this.nameOf(bot) }))
           const lang = detectLang(this.find(bot)?.specialty ?? '', this.ui)
@@ -409,7 +433,11 @@ export class WalkieCore {
       setTimer: deps.setTimer,
       sleep: deps.sleep,
       events: {
-        answer: (bot, answer) => this.onAnswer(bot, answer),
+        answer: (bot, { text, asked = null, chatId, messageId }) => {
+          const chat = this.chatOf(bot, chatId ?? null)
+          this.keepText(slot(bot, chat), { text, asked }, this.turns.order(), true)
+          this.onAnswer({ bot, chat, title: '', text, asked }, messageId)
+        },
         expired: (bot, reason, quiet) => {
           if (quiet) this.log(`stopped waiting for ${bot}: ${reason}`)
           else this.errors[bot] = reason
@@ -458,6 +486,10 @@ export class WalkieCore {
       if (this.noticeAbout?.aim?.lost) this.setNotice(null)
     }
     if (this.noticeAbout && this.noticeAbout !== this.box.words) this.setNotice(null)
+    const now = this.viewSlot
+    if (!this.loaded || now === this.shownSlot) return
+    this.shownSlot = now
+    if (bot) void this.readText(bot, this.chatPick[bot]?.id ?? null)
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -530,6 +562,7 @@ export class WalkieCore {
     }
     await this.mailbox.load()
     await this.turns.load()
+    this.loaded = true
     if (this.bots.length) this.changed()
     const bots = this.refreshBots().catch((error) => {
       this.log(`bot list failed: ${(error as Error).message}`)
@@ -564,6 +597,7 @@ export class WalkieCore {
       for (let i = 0; i < Math.min(OTHER_ASKS_PER_POLL, others.length) && !this.disposed; i++) {
         await this.refreshAsk(others[(this.pollCursor + i) % others.length])
       }
+      if (this.selected) void this.readText(this.selected, this.chatPick[this.selected]?.id ?? null, true)
       this.pollCursor = others.length ? (this.pollCursor + OTHER_ASKS_PER_POLL) % others.length : 0
       await this.lookAtAgent()
       // Not waited for: a chat whose server does not answer holds back nobody's questions.
@@ -580,9 +614,9 @@ export class WalkieCore {
     const bot = this.selected
     const chat = bot ? (this.turns.pending.filter((p) => p.bot === bot).at(-1)?.chat.id ?? this.mailbox.waitingChat(bot)) : undefined
     if (!bot || chat === undefined || !this.deps.cli.agentPlace || this.disposed) return
-    const [who, ...server] = this.where(bot)
+    const [, ...server] = this.where(bot)
     try {
-      const chatId = chat ?? (await this.deps.cli.listChats(who, ...server)).find((c) => c.home && !c.closed)?.id
+      const chatId = chat ?? (await this.chatsOf(bot)).find((c) => c.home && !c.closed)?.id
       const state = chatId ? (await this.deps.cli.agentPlace(chatId, ...server)).state : null
       if (this.waitingSince(bot) === null) return
       this.agents[bot] = state
@@ -620,10 +654,16 @@ export class WalkieCore {
   }
 
   async reloadSettings(): Promise<WalkieState> {
+    const { chat } = this.settings
     try {
       this.settings = readSettings(await this.deps.settings.get())
     } catch (error) {
       this.log(`settings unavailable: ${(error as Error).message}`)
+    }
+    if (this.loaded && chat !== this.settings.chat) {
+      // Another chat is the main one now.
+      for (const key of Object.keys(this.texts)) if (key.endsWith('\n')) delete this.texts[key]
+      this.shownSlot = null
     }
     return this.changed()
   }
@@ -643,12 +683,6 @@ export class WalkieCore {
     return this.sendingBot !== null
   }
 
-  /** The last answer of a bot, whichever way it came. */
-  private answerOf(bot: string): (StoredAnswer & Partial<TurnAnswer>) | undefined {
-    const [a, b] = [this.turns.answers[bot], this.mailbox.answers[bot]]
-    return a && b ? (a.at >= b.at ? a : b) : (a ?? b)
-  }
-
   private get waitingBots(): string[] {
     return [...new Set([...this.turns.pending.map((p) => p.bot), ...this.mailbox.pendingBots()])]
   }
@@ -665,8 +699,11 @@ export class WalkieCore {
     let status: Status = 'idle'
     const ui = this.ui
     let detail = t(ui, 'detail.ready')
-    const stored = bot ? this.answerOf(bot) : undefined
-    const answer = stored ? { text: stored.text, subject: stored.subject, at: stored.at } : null
+    const at = this.viewSlot
+    const reading = !!at && this.loading.has(at)
+    const unread = !!at && this.unread.has(at)
+    const stored = this.shown
+    const answer = stored ? { text: stored.text, at: stored.at, arrived: stored.arrived } : null
     if (!bot) {
       detail = t(ui, this.bots.length ? 'detail.pick' : 'detail.noBots')
     } else if (this.speakingBot === bot) {
@@ -681,6 +718,8 @@ export class WalkieCore {
     } else if (this.errors[bot]) {
       status = 'error'
       detail = this.errors[bot]
+    } else if (reading || unread) {
+      detail = t(ui, reading ? 'detail.readingChat' : 'detail.chatUnread', { bot: this.nameOf(bot) })
     } else if (answer) {
       detail = t(ui, 'detail.done')
     }
@@ -707,12 +746,13 @@ export class WalkieCore {
       status,
       detail,
       answer,
+      reading,
+      unread,
       ask: bot ? this.askView(bot) : null,
       voiceOptions: VOICES,
       waitingFor: this.waitingBots,
       waitingSince: bot ? this.waitingSince(bot) : null,
       agent: (bot && this.agents[bot]) ?? null,
-      more: !!bot && !!this.rest[bot],
       rate: this.settings.rate,
       mic: this.mic,
       speaking: this.speakingAny || this.deps.voice.speaking,
@@ -1007,7 +1047,7 @@ export class WalkieCore {
   private chatView(bot: string): ChatView {
     const list = this.chatLists[bot]?.list
     const pick = this.chatPick[bot]
-    return { title: pick ? pick.title || t(this.ui, 'chat.untitled') : this.mainChat, home: !pick, index: pick ? (list ?? []).findIndex((c) => c.id === pick.id) + 1 : 0, total: list ? list.length + 1 : 0 }
+    return { id: pick?.id ?? null, title: pick ? pick.title || t(this.ui, 'chat.untitled') : this.mainChat, home: !pick, index: pick ? (list ?? []).findIndex((c) => c.id === pick.id) + 1 : 0, total: list ? list.length + 1 : 0 }
   }
 
   /** L2 / R2: the previous or next open chat of the bot; the main one first, then the newest. Says its title. */
@@ -1057,7 +1097,7 @@ export class WalkieCore {
     const known = this.chatLists[bot]
     if (known && this.now() - known.at < CHATS_FRESH_MS) return known.list
     const main = this.settings.chat === 'dedicated' ? this.mailbox.chats[bot] : undefined
-    const list = (await this.deps.cli.listChats(...this.where(bot)))
+    const list = (await this.chatsOf(bot))
       .filter((c) => !c.closed && (this.settings.chat === 'dedicated' ? c.id !== main : !c.home))
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
     this.chatLists[bot] = { at: this.now(), list }
@@ -1067,7 +1107,101 @@ export class WalkieCore {
   /** The panel opens: every bot is on its main chat again. */
   mainChats(): WalkieState {
     this.chatPick = {}
+    this.shownSlot = null // it may have said something while nobody looked
     return this.changed()
+  }
+
+  /** The chat on screen is read again (it is being shown somewhere else). */
+  lookAtChat(): WalkieState {
+    this.shownSlot = null
+    return this.changed()
+  }
+
+  /** The chats of `bot` as Orca lists them now. */
+  private async chatsOf(bot: string): Promise<Chat[]> {
+    const list = await this.deps.cli.listChats(...this.where(bot))
+    this.mains[bot] = { id: list.find((c) => c.home && !c.closed)?.id ?? null, at: this.now() }
+    return list
+  }
+
+  /** The id of the main chat of `bot`; null: it has none yet. */
+  private async mainId(bot: string): Promise<string | null> {
+    if (this.settings.chat === 'dedicated') return this.mailbox.chats[bot] ?? null
+    const known = this.mains[bot]
+    if (known?.id && this.now() - known.at < CHATS_FRESH_MS) return known.id
+    return (await this.chatsOf(bot)).find((c) => c.home && !c.closed)?.id ?? null
+  }
+
+  /** A chat of `bot` as the screen names it: null for its main one. */
+  private chatOf(bot: string, id: string | null): string | null {
+    return id === (this.settings.chat === 'dedicated' ? this.mailbox.chats[bot] : this.mains[bot]?.id) ? null : id
+  }
+
+  // ---------------------------------------------------------------- what a chat says
+
+  private get viewSlot(): string | null {
+    const bot = this.selected
+    return bot && slot(bot, this.chatPick[bot]?.id ?? null)
+  }
+
+  /** The last text of the chat on screen, if it is known. */
+  private get shown(): ChatText | null {
+    const bot = this.selected
+    const at = this.viewSlot
+    if (!bot || !at) return null
+    if (this.texts[at] || this.chatPick[bot] || !(at in this.texts)) return this.texts[at] ?? null
+    // A chat that says nothing: the bot may have answered by mail before the last start.
+    const mail = this.mailbox.answers[bot]
+    return mail ? { text: mail.text, asked: mail.asked ?? null, at: mail.at, arrived: false } : null
+  }
+
+  /** Reads the last text of a chat of `bot` (null: its main one). A read that ends after a newer one, or after a newer answer, is dropped. `quiet`: the screen does not wait for it. */
+  private readText(bot: string, chat: string | null, quiet = false): Promise<void> {
+    const at = slot(bot, chat)
+    if (this.disposed || (quiet && (this.loading.has(at) || this.glancing.has(at)))) return Promise.resolve()
+    const seq = this.turns.order()
+    const late = () => seq < (this.textApplied[at] ?? 0)
+    const read = async () => {
+      try {
+        const id = chat ?? (await this.mainId(bot))
+        const last = id ? await this.turns.last(id, this.where(bot)[1]) : { text: null, asked: null }
+        if (late()) return
+        // A long turn left no text in what Orca gives: what was read before still holds.
+        if (last.beyond) {
+          if (!this.texts[at]) throw new Error('its last text is too far back')
+          return
+        }
+        this.textApplied[at] = seq
+        this.unread.delete(at)
+        this.keepText(at, last)
+      } catch (error) {
+        this.log(`chat of ${bot} unreadable: ${(error as Error).message}`)
+        if (!late() && !quiet) this.unread.add(at)
+      }
+    }
+    if (quiet) this.glancing.add(at)
+    const done: Promise<void> = read().finally(() => {
+      if (quiet) this.glancing.delete(at)
+      if (this.loading.get(at) === done) this.loading.delete(at)
+      if (!this.disposed) this.changed()
+    })
+    if (!quiet) this.loading.set(at, done)
+    return done
+  }
+
+  /** What a chat says now. `arrived`: the number of the read that brought an answer; `mailed`: it came by mail, so the chat does not have it. */
+  private keepText(at: string, { text, asked }: LastText, arrived?: number, mailed = false): void {
+    const had = this.texts[at]
+    if (arrived !== undefined) {
+      this.loading.delete(at)
+      this.unread.delete(at)
+      // Something newer was read already: it stays.
+      if (arrived < (this.textApplied[at] ?? 0) && had && had.text !== text) return
+      this.textApplied[at] = Math.max(arrived, this.textApplied[at] ?? 0)
+      this.texts[at] = { text: text!, asked, at: this.now(), arrived: true, ...(mailed ? { mailed } : {}) }
+    } else if (had?.mailed && (had.over === undefined || had.over === text)) had.over = text
+    else if (text === null) this.texts[at] = null
+    else if (had?.text !== text) this.texts[at] = { text, asked, at: this.now(), arrived: false }
   }
 
   /**
@@ -1186,28 +1320,14 @@ export class WalkieCore {
     try {
       // One that may have left is looked for first: it only goes out again if it is not there.
       if (words.retry?.chat && words.retry.text === message) {
-        const found = await this.settle(words)
+        const found = await this.settle(words, aim)
         if (found === 'there') return 'sent'
         if (found === 'unknown') return this.refuse(bot, t(this.ui, 'err.unsure', { bot: this.nameOf(bot) }))
       }
       // One that may have left by mail goes again the same way, under its id: the chat it opened may be there by now.
       const place = words.retry?.text === message ? null : await this.placeFor(aim)
       if (!place) return await this.openByMail(words, message)
-      const chat = this.turns.aimed(place, message)
-      const retry: Retry = (words.retry = { id: '', text: message, chat })
-      await this.saveDraft()
-      try {
-        await this.turns.send({ ...aim }, chat, message)
-        delete words.retry
-      } catch (error) {
-        const { code, requestId } = error as { code?: string; requestId?: string }
-        if (code && !UNSURE_CODES.has(code)) {
-          delete words.retry
-          throw error
-        }
-        retry.id = requestId ?? ''
-        if ((await this.settle(words)) !== 'there') throw error
-      }
+      await this.put(words, aim, place, message)
       delete this.agents[bot]
       this.log(`sent to ${bot}`)
       return 'sent'
@@ -1219,6 +1339,31 @@ export class WalkieCore {
         return 'changed'
       }
       return this.refuse(bot, t(this.ui, 'err.sendFailed', { bot: this.nameOf(bot), error: (error as Error).message }))
+    }
+  }
+
+  /**
+   * Puts `message` in a chat, once: while its outcome is not known, `holder` (saved before it goes)
+   * keeps what is needed to look for it there. `parts`: the words that go inside it.
+   */
+  private async put(holder: { retry?: Retry }, aim: Aim, place: Place, message: string, parts: Words[] = []): Promise<void> {
+    const chat = this.turns.aimed(place, message)
+    const retry: Retry = (holder.retry = { id: '', text: message, chat })
+    const had = parts.map((p) => p.retry)
+    for (const p of parts) p.retry = retry
+    await this.saveDraft()
+    try {
+      await this.turns.send({ ...aim }, chat, message)
+      delete holder.retry
+    } catch (error) {
+      const { code, requestId } = error as { code?: string; requestId?: string }
+      if (code && !UNSURE_CODES.has(code)) {
+        delete holder.retry
+        parts.forEach((p, i) => (p.retry = had[i]))
+        throw error
+      }
+      retry.id = requestId ?? ''
+      if ((await this.settle(holder, aim, parts)) !== 'there') throw error
     }
   }
 
@@ -1239,11 +1384,11 @@ export class WalkieCore {
 
   /** The chat a message goes to, as it is now; null: the bot has none yet. */
   private async findPlace(aim: Aim): Promise<Place | null> {
-    const [who, on] = this.where(aim.bot)
+    const [, on] = this.where(aim.bot)
     let id: string | null
     if (!aim.chat && this.settings.chat === 'dedicated') id = await this.dedicatedChat(aim.bot)
     else {
-      const open = (await this.deps.cli.listChats(who, on)).filter((c) => !c.closed)
+      const open = (await this.chatsOf(aim.bot)).filter((c) => !c.closed)
       id = (aim.chat ? open.find((c) => c.id === aim.chat!.id) : open.find((c) => c.home))?.id ?? null
       if (aim.chat && !id) throw new CliError('chat_closed', 'that chat is closed')
     }
@@ -1267,18 +1412,22 @@ export class WalkieCore {
   }
 
   /**
-   * Whether `words`, which may have left, are in their chat: if they are, their answer is waited
-   * for; if they are not, they can go out again. Orca repeats a send it knows without doubling it.
+   * Whether what `words` sent, which may have left, is in its chat: if it is, its answer is waited
+   * for; if it is not, it can go out again. Orca repeats a send it knows without doubling it.
    */
-  private async settle(words: Words): Promise<'there' | 'absent' | 'unknown'> {
-    const { retry, aim } = words
+  private async settle(words: { retry?: Retry }, aim: Aim, parts: Words[] = []): Promise<'there' | 'absent' | 'unknown'> {
+    const { retry } = words
+    const known = () => {
+      delete words.retry
+      for (const p of parts) if (p.retry === retry) delete p.retry
+    }
     const chat = retry!.chat!
     let unsure = false
     if (retry!.id) {
       try {
-        await this.turns.send({ ...aim! }, chat, retry!.text, retry!.id)
+        await this.turns.send({ ...aim }, chat, retry!.text, retry!.id)
         if (words.retry !== retry) return 'unknown' // what is in the box now is another message
-        delete words.retry
+        known()
         return 'there'
       } catch (error) {
         unsure = UNSURE_CODES.has((error as { code?: string }).code ?? '')
@@ -1288,8 +1437,8 @@ export class WalkieCore {
     // Orca has that request and does not know how it ended: not seeing the message proves nothing.
     if (unsure && found === 'absent') found = 'unknown'
     if (words.retry !== retry) return 'unknown' // it was edited or deleted meanwhile
-    if (found === 'there') this.turns.begin({ ...aim! }, chat, retry!.text, null)
-    if (found !== 'unknown') delete words.retry
+    if (found === 'there') this.turns.begin({ ...aim }, chat, retry!.text, null)
+    if (found !== 'unknown') known()
     return found
   }
 
@@ -1300,13 +1449,16 @@ export class WalkieCore {
     if (!doubts.length) return Promise.resolve()
     // Each on its own: a server that does not answer holds nobody else's.
     const look = async (words: Words) => {
-      const found = await this.settle(words)
+      const { bot, ask } = words.aim!
+      const found = await this.settle(words, ask ? this.answerAim(bot, words.retry!.chat!.id) : words.aim!)
       if (found === 'there') {
         if (words === this.box.words) {
           // A Send of what the panel still shows finds it already sent.
           this.sentRev = this.draftRev++
           this.boxByCore = true
         }
+        // They went inside an answer: it is given.
+        if (ask) this.closeAsk(bot, ask.eventId)
         this.box.drop(words)
         this.showNotice(t(this.ui, 'notice.leftBefore', { bot: this.nameOf(words.aim!.bot) }))
       } else if (found === 'absent' && words === this.box.words) this.tellBox()
@@ -1327,7 +1479,7 @@ export class WalkieCore {
 
   private async chatIsGone(bot: string, id: string): Promise<boolean> {
     try {
-      const chat = (await this.deps.cli.listChats(...this.where(bot))).find((c) => c.id === id)
+      const chat = (await this.chatsOf(bot)).find((c) => c.id === id)
       if (chat && !chat.closed) return false
       if (this.chatPick[bot]?.id === id) delete this.chatPick[bot]
       return true
@@ -1341,7 +1493,7 @@ export class WalkieCore {
     const known = this.mailbox.chats[bot]
     if (!known) return null
     try {
-      const chat = (await this.deps.cli.listChats(...this.where(bot))).find((c) => c.id === known)
+      const chat = (await this.chatsOf(bot)).find((c) => c.id === known)
       if (chat && !chat.closed && !chat.home) return known
       this.log(`dedicated chat ${known} of ${bot} is ${chat ? (chat.home ? 'its Home Chat' : 'closed') : 'gone'}; a new one will be made`)
       await this.mailbox.dropChat(bot)
@@ -1362,41 +1514,37 @@ export class WalkieCore {
 
   // ---------------------------------------------------------------- answers
 
-  private onAnswer(bot: string, answer: StoredAnswer & Partial<TurnAnswer>): void {
+  private onAnswer(answer: Reading, id: string): void {
+    const { bot, text } = answer
     delete this.errors[bot]
     delete this.agents[bot]
-    delete this.rest[bot]
-    this.log(`answer from ${bot} (${answer.messageId}, ${answer.text.length} chars)`)
+    this.log(`answer from ${bot} (${id}, ${text.length} chars)`)
     this.changed()
     for (const listener of [...this.arrivals]) listener(bot)
-    if (this.settings.autoRead) void this.read(bot, bot !== this.selected, answer.last ?? answer.text, answer.asked)
+    if (this.settings.autoRead) this.readAnswer(answer)
     // The answer may carry a new question for the owner.
     void this.refreshAsk(bot)
   }
 
   // ---------------------------------------------------------------- voice
 
-  /**
-   * Reads an answer: `text` (the one that just arrived) or, for Listen, the bot's last answer.
-   * `named` starts with the bot's name (an answer from another bot). A long one is read in its main
-   * part; the rest waits for Triangle. `asked`: the language of what `text` answers.
-   */
-  read(bot: string, named = false, text?: string, asked?: Lang): Promise<unknown> {
-    if (this.dictating && text !== undefined) {
-      this.deferredAnswers.push({ bot, text, asked })
+  /** Reads an answer that arrived, whole. One from another bot or chat than the one on screen says whose it is. */
+  private readAnswer(answer: Reading): void {
+    if (this.dictating) {
+      this.deferredAnswers.push(answer)
       if (this.deferredAnswers.length > DEFERRED_MAX) this.deferredAnswers.shift()
-      return Promise.resolve()
+      return
     }
-    const last = this.answerOf(bot)
-    const full = text ?? last?.last ?? last?.text
-    if (!full) return Promise.resolve()
-    // A text with no clear language is read in the one the person spoke, else in the interface's: the voice and the hint that there is more.
-    const lang = detectLang(full, (text === undefined ? last?.asked : asked) ?? this.ui)
-    const { lead, rest } = leadOf(speakable(full, lang))
-    if (rest) this.rest[bot] = { text: rest, lang }
-    else delete this.rest[bot]
-    const spoken = rest ? `${lead} ${t(lang, 'say.more')}` : lead
-    return this.say(named ? `${this.nameOf(bot)}: ${spoken}` : spoken, lang, bot)
+    const { bot, chat, text, asked } = answer
+    const here = slot(bot, chat) === this.viewSlot
+    const title = chat ? answer.title || this.chatLists[bot]?.list.find((c) => c.id === chat)?.title || t(this.ui, 'chat.untitled') : bot === this.selected ? this.mainChat : ''
+    void this.readWhole(bot, text, asked, here ? '' : `${[this.nameOf(bot), title].filter(Boolean).join(', ')}: `)
+  }
+
+  /** The whole text aloud: in its language or, if it does not tell, in the one the person spoke, else the interface's. */
+  private readWhole(bot: string, text: string, asked: Lang | null, whose = ''): Promise<unknown> {
+    const lang = detectLang(text, asked ?? this.ui)
+    return this.say(`${whose}${speakable(text, lang)}`, lang, bot)
   }
 
   /**
@@ -1437,23 +1585,30 @@ export class WalkieCore {
     return next
   }
 
-  /** Listen / Stop: stops speech, or reads the selected bot's last answer again. */
+  /** Listen / Stop: stops speech, or reads the last text of the chat on screen from its start; one still being looked up is read as soon as it is known. */
   async listen(): Promise<WalkieState> {
-    if (this.deps.voice.speaking || this.speakingAny) return this.stop()
+    if (this.deps.voice.speaking || this.speakingAny || this.wantsReading) return this.stop()
     const bot = this.selected
-    if (!bot) return this.changed()
-    const rest = this.rest[bot]
-    if (rest) {
-      delete this.rest[bot]
-      void this.say(rest.text, rest.lang, bot)
-      return this.changed()
+    const at = this.viewSlot
+    if (!bot || !at) return this.changed()
+    const coming = this.loading.get(at) ?? (this.unread.has(at) ? this.readText(bot, this.chatPick[bot]?.id ?? null) : null)
+    if (coming) {
+      const gen = this.speechGen
+      this.wantsReading = true
+      this.changed()
+      await coming
+      // Pressed again, or the person went on to something else.
+      if (gen !== this.speechGen) return this.changed()
+      this.wantsReading = false
+      if (this.viewSlot !== at || this.dictating) return this.changed()
     }
-    if (!this.answerOf(bot)) {
+    const { shown } = this
+    if (shown) void this.readWhole(bot, shown.text, shown.asked)
+    else {
       // In the language of the bot (a Spanish bot is not answered in English).
       const lang = detectLang(this.find(bot)?.specialty ?? '', this.ui)
-      void this.say(t(lang, 'say.noAnswer', { bot: this.nameOf(bot) }), lang, null)
+      void this.say(t(lang, this.unread.has(at) ? 'say.chatUnread' : 'say.noAnswer', { bot: this.nameOf(bot) }), lang, null)
     }
-    else void this.read(bot)
     return this.changed()
   }
 
@@ -1489,9 +1644,8 @@ export class WalkieCore {
     // A message already in the box goes on, unless it may have arrived; else this is who it is for, whatever the person looks at next.
     if (!this.saying) this.saying = free || !this.box.aim ? this.aimNow(answerTo) : this.box.aim
     if (free && this.saying && this.chatStep?.bot === this.saying.bot) this.chatStep.aim = this.saying
-    // A question is answered by mail; anything else goes to the chat, which is looked up meanwhile.
-    if (this.saying?.ask) this.mailbox.expectSend(true)
-    else if (this.saying && !this.chatStep) this.prepare(this.saying)
+    // The chat a message goes to is looked up meanwhile.
+    if (this.saying && !this.saying.ask && !this.chatStep) this.prepare(this.saying)
     this.deferred = []
     this.deferredAnswers = []
     this.stop()
@@ -1503,13 +1657,12 @@ export class WalkieCore {
     this.dictating = false
     this.saying = null
     this.nextDraft()
-    this.mailbox.expectSend(false)
     const waiting = this.deferred
     const answers = this.deferredAnswers
     this.deferred = []
     this.deferredAnswers = []
     for (const item of waiting) void this.say(item.text, item.lang, item.bot, item.voiceBot, item.valid)
-    for (const item of answers) void this.read(item.bot, item.bot !== this.selected, item.text, item.asked)
+    for (const item of answers) this.readAnswer(item)
     this.changed()
   }
 
@@ -1522,8 +1675,7 @@ export class WalkieCore {
   stop(): WalkieState {
     this.speechGen++
     this.deps.voice.stop()
-    // A reading that was cut starts over, it does not go on with the rest.
-    if (this.speakingBot) delete this.rest[this.speakingBot]
+    this.wantsReading = false
     this.speakingBot = null
     this.speakingAny = false
     return this.changed()
@@ -1917,7 +2069,9 @@ export class WalkieCore {
 
   /** Sends what every decision picked to the chat the question was asked in. `holder`: the words that complete it, or the question for a press that words in the box do not stop. */
   private async finishAsk(bot: string, ask: Ask, nav: AskNav, holder?: { retry?: Retry }): Promise<{ outcome: AnswerOutcome; state: WalkieState }> {
-    // The card may have changed meanwhile: look again before answering it.
+    // The card may have changed meanwhile: look again before answering it, and at its chat.
+    const chat = ask.chatId ? this.askPlace(bot, ask.chatId) : Promise.resolve(null)
+    chat.catch(() => {}) // said when it is needed
     try {
       await this.refreshAsk(bot, true)
     } catch (error) {
@@ -1947,15 +2101,17 @@ export class WalkieCore {
     this.sendingAnswer = ask.eventId
     delete this.errors[bot]
     this.changed()
+    const by = holder ?? nav
+    const parts = Object.values(nav.spoken)
     try {
-      await this.mail(holder ?? nav, message, {
+      if (!(await this.putAnswer(by, this.answerAim(bot, chatId), chat, message, parts))) await this.mail(by, message, {
         ...this.addressOf(bot),
         subject: es ? `Re: ${ask.title || 'tu pregunta'}` : `Re: ${ask.title || 'your question'}`,
         body: message,
         // The answer goes where the question was asked.
         chatMode: 'dedicated',
         chatId
-      }, Object.values(nav.spoken))
+      }, parts)
     } catch (error) {
       this.sendingBot = null
       this.sendingAnswer = null
@@ -1965,9 +2121,8 @@ export class WalkieCore {
     }
     this.sendingBot = null
     this.sendingAnswer = null
-    this.markAnswered(ask.eventId)
-    this.asks[bot] = this.asks[bot].filter((a) => a.eventId !== ask.eventId)
-    delete this.nav[ask.eventId]
+    delete this.agents[bot]
+    this.closeAsk(bot, ask.eventId)
     void this.saveDraft()
     this.log(`answered ${bot}'s question (item ${ask.item}): ${nav.picks.map((p) => (p ?? []).join('+')).join(' | ')}`)
     // The next one, if it is known, shows now; a new one as soon as Orca lists it.
@@ -1976,6 +2131,42 @@ export class WalkieCore {
     this.againTimer?.cancel()
     this.againTimer = this.setTimer(() => void this.refreshAsk(bot), ASK_AGAIN_MS)
     return { outcome: 'answered', state: this.changed() }
+  }
+
+  /** The answer is given: the question is not offered again, though Orca lists it until the bot moves its item. */
+  private closeAsk(bot: string, eventId: string): void {
+    this.markAnswered(eventId)
+    this.asks[bot] = (this.asks[bot] ?? []).filter((a) => a.eventId !== eventId)
+    delete this.nav[eventId]
+  }
+
+  /** Who an answer to a question asked in chat `id` is for: that chat. */
+  private answerAim(bot: string, id: string): Aim {
+    const chat = this.chatOf(bot, id)
+    return { bot, chat: chat ? { id: chat, title: this.chatLists[bot]?.list.find((c) => c.id === chat)?.title ?? '' } : null, ask: null }
+  }
+
+  /** The chat a question was asked in, as it is now; null: Orca does not list it open. */
+  private async askPlace(bot: string, id: string): Promise<{ place: Place; title: string } | null> {
+    const chat = (await this.chatsOf(bot)).find((c) => c.id === id && !c.closed)
+    return chat ? { place: await this.turns.place(id, this.where(bot)[1]), title: chat.title } : null
+  }
+
+  /** Puts an answer straight in the chat of its question; false: it has to go by mail (that chat is closed or unknown, or it may have left that way). */
+  private async putAnswer(holder: { retry?: Retry }, aim: Aim, chat: Promise<{ place: Place; title: string } | null>, message: string, parts: Words[]): Promise<boolean> {
+    const { retry } = holder
+    if (retry?.text === message) {
+      if (!retry.chat) return false
+      const found = await this.settle(holder, aim, parts)
+      if (found === 'there') return true
+      if (found === 'unknown') throw new Error(t(this.ui, 'err.unsure', { bot: this.nameOf(aim.bot) }))
+    }
+    const to = await chat
+    if (!to) return false
+    // Which chat is the main one is known by now.
+    const now = this.answerAim(aim.bot, to.place.id)
+    await this.put(holder, now.chat ? { ...now, chat: { ...now.chat, title: to.title } } : now, to.place, message, parts)
+    return true
   }
 
   // ---------------------------------------------------------------- the agent
@@ -1992,13 +2183,13 @@ export class WalkieCore {
     const { agentPlace, interruptTerminal, steer } = this.deps.cli
     if (!bot) return { outcome: 'no-bot', bot: '' }
     if (!agentPlace) return { outcome: 'unsupported', bot: name }
-    const [who, ...server] = this.where(bot)
+    const [, ...server] = this.where(bot)
     const look = async (chatId: string) => (await agentPlace.call(this.deps.cli, chatId, ...server)).state
     let chatId: string | undefined
     let watching = false
     try {
       const main = this.settings.chat === 'dedicated' ? this.mailbox.chats[bot] : undefined
-      const id = pick?.id ?? main ?? (await this.deps.cli.listChats(who, ...server)).find((c) => c.home && !c.closed)?.id
+      const id = pick?.id ?? main ?? (await this.chatsOf(bot)).find((c) => c.home && !c.closed)?.id
       if (!id) throw new Error(t(this.ui, 'err.noChat'))
       if (this.stopping.has(id)) return { outcome: 'asked', bot: name }
       this.stopping.add((chatId = id))

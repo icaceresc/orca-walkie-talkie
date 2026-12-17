@@ -53,7 +53,8 @@ export type PendingRequest = {
   resent?: number
 }
 /** `asked`: the language of what the person said, when it is clear; for an answer that does not tell its own. */
-export type StoredAnswer = { text: string; subject: string; at: number; messageId: string; asked?: Lang }
+/** `chatId`: the chat it came from; absent for the main one. */
+export type StoredAnswer = { text: string; subject: string; at: number; messageId: string; asked?: Lang; chatId?: string }
 export type Journal = {
   v: 1
   handle: string | null
@@ -174,7 +175,6 @@ export class Mailbox {
   /** Bots with a `--chat new` send under way (no messageId yet). */
   private readonly newChatSends = new Set<string>()
   private inflight = 0
-  private expecting = false
   /** Sends under way (from the CLI call to the journaled receipt); dispose drains them. */
   private readonly asks = new Set<Promise<unknown>>()
   /** A consuming check's batch: already marked handled by Orca, not yet journaled. Never dropped. */
@@ -237,22 +237,6 @@ export class Mailbox {
   /** The chat the last question to `bot` went to; null: its main one (or a new one), undefined: nothing pending. */
   waitingChat(bot: string): string | null | undefined {
     return Object.values(this.j.pending).filter((p) => p.bot === bot).at(-1)?.chatId
-  }
-
-  /**
-   * A message is being said: the mailbox opens now, so the send does not wait for it, and stays
-   * open until `expectSend(false)`. One that cannot open is tried again, and reported, by the send.
-   */
-  expectSend(on: boolean): void {
-    if (on === this.expecting) return
-    this.expecting = on
-    if (!on) return this.scheduleClose()
-    this.closeTimer?.cancel()
-    this.closeTimer = null
-    void this.ready
-      .then(() => (this.loaded && !this.stopping && this.expecting ? this.lock(() => this.open()) : undefined))
-      .catch((error) => this.log(`mailbox not opened ahead: ${(error as Error).message}`))
-      .finally(() => this.scheduleClose())
   }
 
   /** A question to a new dedicated chat of `bot` has not been answered yet (its chat is unknown). */
@@ -466,11 +450,11 @@ export class Mailbox {
   private scheduleClose(): void {
     this.closeTimer?.cancel()
     this.closeTimer = null
-    if (this.stopping || this.expecting || this.inflight || this.awaiting() || !this.j.handle) return
+    if (this.stopping || this.inflight || this.awaiting() || !this.j.handle) return
     const handle = this.j.handle
     this.closeTimer = this.setTimer(() => {
       this.closeTimer = null
-      if (this.stopping || this.expecting || this.inflight || this.awaiting()) return
+      if (this.stopping || this.inflight || this.awaiting()) return
       void this.lock(() => this.retire(handle))
     }, MAILBOX_GRACE_MS)
   }
@@ -737,7 +721,9 @@ export class Mailbox {
     j.follow = { ...j.follow, [id]: { request, at: this.now(), answers } }
     if (answers >= FOLLOW_MAX) delete j.follow[id]
     const asked = clearLang(request.body ?? '')
-    const answer: StoredAnswer = { text: m.text.slice(0, MAX_TEXT), subject: m.subject, at: this.now(), messageId: m.messageId, ...(asked ? { asked } : {}) }
+    // What goes to the main chat is answered there, whichever it is.
+    const chatId = request.chatMode === 'dedicated' ? (m.chatId ?? request.chatId) : null
+    const answer: StoredAnswer = { text: m.text.slice(0, MAX_TEXT), subject: m.subject, at: this.now(), messageId: m.messageId, ...(asked ? { asked } : {}), ...(chatId ? { chatId } : {}) }
     j.answers[request.bot] = answer
     // A question sent to a new dedicated chat tells us that chat's id.
     if (request.chatMode === 'dedicated' && !request.chatId && m.chatId) j.chats[request.bot] = m.chatId

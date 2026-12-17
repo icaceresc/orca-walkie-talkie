@@ -81,8 +81,6 @@ export type GuideInput = {
   aside?: boolean
   /** The selected bot has an answer to read again. */
   hasAnswer: boolean
-  /** Only the main part of that answer was read: Triangle goes on with the rest. */
-  hasMore?: boolean
   /** An answer to a question could not be sent: Cross sends it again. */
   canRetry?: boolean
   /** Some bot's voice is being read aloud right now (not only the selected one's). */
@@ -113,7 +111,7 @@ export function guideFor(i: GuideInput, lang: Lang): Guide {
 }
 
 function phaseGuide(i: GuideInput, lang: Lang): Guide {
-  const listen = i.hasMore ? t(lang, 'verb.more') : i.hasAnswer ? t(lang, 'verb.listen') : null
+  const listen = i.hasAnswer ? t(lang, 'verb.listen') : null
   const v = (key: 'send' | 'retry' | 'keepText' | 'discard' | 'talk' | 'listen' | 'silence' | 'delete' | 'answer' | 'choose' | 'tick' | 'confirm' | 'continue') => t(lang, `verb.${key}`)
   switch (i.phase) {
     case 'listening':
@@ -169,7 +167,7 @@ export function hintFor(i: GuideInput, lang: Lang): string {
       return t(lang, i.hasText || i.canRetry ? 'hint.errorRetry' : 'hint.error')
     default:
       if (i.hasText) return t(lang, 'hint.idleText')
-      return t(lang, i.hasMore ? 'hint.idleMore' : i.hasAnswer ? 'hint.idleAnswer' : 'hint.idle')
+      return t(lang, i.hasAnswer ? 'hint.idleAnswer' : 'hint.idle')
   }
 }
 
@@ -198,6 +196,8 @@ export function statusLine(s: WalkieState, listening: boolean, lang: Lang, now =
       return t(lang, 'status.error', { detail: s.detail })
     default:
       if (s.ask) return t(lang, 'status.asking', { bot })
+      if (s.reading) return t(lang, 'status.readingChat')
+      if (s.unread) return t(lang, 'status.chatUnread')
       return t(lang, s.answer ? 'status.readyAnswer' : 'status.ready')
   }
 }

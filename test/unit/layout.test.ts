@@ -20,10 +20,11 @@ const bot = { key: 'Orion', name: 'Orion', server: null, away: false, paused: fa
 
 /** `new`: a bot nobody wrote to yet. `full`: an answer half read and words in the box; the button map is opened with "?". */
 const stateFor = (lang: 'en' | 'es', kind: 'new' | 'full'): WalkieState => ({
-    bots: [bot], selected: 'Orion', chat: { title: lang === 'es' ? 'Chat principal' : 'Main chat', index: 0, total: 2, home: true },
+    bots: [bot], selected: 'Orion', chat: { id: null, title: lang === 'es' ? 'Chat principal' : 'Main chat', index: 0, total: 2, home: true },
     draft: kind === 'full' ? 'Hola' : '', draftFor: null, draftsWaiting: 0, draftsWaitingFor: [], revision: 1, lang, status: 'idle', detail: '',
-    answer: kind === 'full' ? { text: 'La casa está lista.', subject: '', at: 1 } : null, ask: null, voiceOptions: VOICES, waitingFor: [], waitingSince: null, agent: null,
-    more: kind === 'full', rate: 0, mic: '', speaking: false, autoRead: true, notice: null, focus: null
+    reading: false, unread: false,
+    answer: kind === 'full' ? { text: 'La casa está lista.', at: 1, arrived: false } : null, ask: null, voiceOptions: VOICES, waitingFor: [], waitingSince: null, agent: null,
+    rate: 0, mic: '', speaking: false, autoRead: true, notice: null, focus: null
 })
 
 /** What does not fit or has no name in one frame. */

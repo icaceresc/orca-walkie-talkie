@@ -94,6 +94,7 @@ test('loads bots, selects the first active one and cycles skipping paused bots',
   const t = setup()
   await t.core.start()
   assert.equal(t.core.state().selected, 'Orion')
+  await tick()
   assert.equal(t.core.state().detail, 'Ready.')
   assert.equal((await t.core.nextBot()).selected, 'Atlas')
   await tick()

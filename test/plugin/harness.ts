@@ -42,6 +42,7 @@ export type Options = {
   noPad?: boolean
   noStt?: boolean
   overlay?: WorkerDeps['overlay']
+  avatar?: WorkerDeps['avatar']
   /** Timers of at least this long are fired by hand (`fireTimers`), not by the clock. */
   holdTimersFrom?: number
   /** Answers a CLI call itself (undefined: the default answer). */
@@ -134,6 +135,7 @@ async function mountWalkie(options: Options = {}) {
       hotkey: (press) => ((onKey = press), { front: async () => true, key: (a) => (a === 'open' ? 'F13' : undefined), dispose: () => {} }),
       stt: options.noStt ? undefined : stt,
       overlay: options.overlay,
+      avatar: options.avatar,
       ...(options.sleep ? { sleep: options.sleep } : {}),
       ...(options.holdTimersFrom === undefined
         ? {}

@@ -1,7 +1,7 @@
 /**
  * Direct messages to a bot's chat: each one goes in as a message of the person, and the answer is
  * what the bot writes in that turn, word for word. No Orca imports; the CLI and storage come in as
- * ports, like the mailbox's (src/mailbox.ts), which is only left for answering a bot's question.
+ * ports, like the mailbox's (src/mailbox.ts), which is only left for what has no chat to go to.
  *
  * - `agent send` gives a request id, `agent wait` says when the turn that took the message ended,
  *   `agent read` gives the chat's entries. Entries have no ids: a message is found by its text,
@@ -11,7 +11,7 @@
  */
 import { UNSURE_CODES, type ChatEntry, type ChatRead, type TurnWait } from './bots.ts'
 import type { Aim } from './box.ts'
-import { sleep, type StorePort, type StoredAnswer } from './mailbox.ts'
+import { sleep, type StorePort } from './mailbox.ts'
 import { t, type Lang } from '../panel/i18n.ts'
 import { clearLang } from './text.ts'
 
@@ -30,8 +30,10 @@ export type Place = { id: string; on?: string; tail: string[]; at?: number; skip
 export type Turn = { key: string; bot: string; aim: Aim; chat: Place; text: string; at: number; request: string | null }
 /** A chat whose bot may go on by itself after its answer ("on it", and later the result). */
 type Follow = { turn: Turn; texts: number; at: number }
-/** `last`: the last text of the turn, the one read aloud; absent when it had only one. */
-export type TurnAnswer = StoredAnswer & { last?: string; chatId: string }
+/** The last text a chat has from its bot; `asked`: the language the person last spoke there, when it is clear. `beyond`: it is further back than Orca gives. */
+export type LastText = { text: string | null; asked: Lang | null; beyond?: true }
+/** `text`: the last text of the turn. `last`: how the chat ends, which may be later, in the read of number `order`. */
+export type TurnAnswer = { text: string; asked: Lang | null; last: LastText; order: number; id: string }
 
 export const TURNS_KEY = 'turns'
 /** `agent wait` takes at most this. */
@@ -46,11 +48,9 @@ const BROKEN_MS = 10 * 60_000
 /** Equal messages are told apart among the last ones sent. */
 const RECENT = 20
 const FOLLOW_MS = 60 * 60_000
-/** What a stored value may take: Orca refuses one over 256 KB. What is shown is never cut. */
-const SAVED_CHARS = 60_000
 
 export type TurnsEvents = {
-  answer(bot: string, answer: TurnAnswer): void
+  answer(turn: Turn, answer: TurnAnswer): void
   /** The turn ended with nothing written for the person. */
   silent(bot: string): void
   /** The chat refused the message before any turn: it was not read. */
@@ -146,6 +146,13 @@ export function personLang(read: ChatRead): Lang | null {
   return null
 }
 
+/** The last text of the bot in what was read of its chat. */
+export function lastText(read: ChatRead): LastText {
+  const said = messages(read).filter(({ e }) => e.role !== 'user' && (e.role === 'assistant' || e.shortened) && e.text.trim())
+  const text = written(said.map(({ e }) => e.text)).at(-1) ?? null
+  return { text, asked: personLang(read), ...(text === null && read.limited ? { beyond: true as const } : {}) }
+}
+
 /** Why Orca lost track of a message for good. */
 const GONE: ReadonlySet<string> = new Set(['removed', 'edited', 'session_gone'])
 /** What a bot writes when it has nothing to say to who wrote to it. */
@@ -154,10 +161,10 @@ const written = (texts: string[]) => texts.filter((x) => x.trim() !== 'NO_REPLY'
 export class Turns {
   private waiting: Turn[] = []
   private follow: Record<string, Follow> = {}
-  private kept: Record<string, TurnAnswer> = {}
   /** The last messages sent, and when their turns ended. */
   private recent: { turn: Turn; ended?: number }[] = []
   private looking = false
+  private reads = 0
   private readonly cli: TurnsCli
   private readonly store: StorePort
   private readonly events: TurnsEvents
@@ -175,18 +182,13 @@ export class Turns {
     this.sleep = deps.sleep ?? sleep
   }
 
-  get answers(): Readonly<Record<string, TurnAnswer>> {
-    return this.kept
-  }
-
   /** The turns still waited for, oldest first. */
   get pending(): readonly Turn[] {
     return this.waiting
   }
 
   async load(): Promise<void> {
-    const s = (await this.store.get(TURNS_KEY).catch(() => null)) as { waiting?: Turn[]; follow?: Record<string, Follow>; answers?: Record<string, TurnAnswer> } | null
-    this.kept = s?.answers ?? {}
+    const s = (await this.store.get(TURNS_KEY).catch(() => null)) as { waiting?: Turn[]; follow?: Record<string, Follow> } | null
     this.follow = s?.follow ?? {}
     this.waiting = Array.isArray(s?.waiting) ? s.waiting : []
     this.recent = this.waiting.map((turn) => ({ turn }))
@@ -199,21 +201,23 @@ export class Turns {
 
   private save(): Promise<void> {
     if (this.abort.signal.aborted) return Promise.resolve()
-    let left = SAVED_CHARS
-    const answers = Object.fromEntries(
-      Object.entries(this.kept).sort(([, a], [, b]) => b.at - a.at).flatMap(([bot, a]) => {
-        const text = a.text.slice(0, left)
-        left -= text.length
-        return text ? [[bot, { ...a, text, ...(a.last ? { last: a.last.slice(0, 10_000) } : {}) }]] : []
-      })
-    )
-    return this.store.set(TURNS_KEY, { waiting: this.waiting, follow: this.follow, answers }).catch((error) => this.log(`storage ${TURNS_KEY}: ${(error as Error).message}`))
+    return this.store.set(TURNS_KEY, { waiting: this.waiting, follow: this.follow }).catch((error) => this.log(`storage ${TURNS_KEY}: ${(error as Error).message}`))
   }
 
   /** The chat as it is now, to know later what came after. */
   async place(id: string, on?: string): Promise<Place> {
     const at = this.now()
     return { id, ...(on ? { on } : {}), tail: tailOf(await this.cli.readChat(id, READ_MAX, on)), at }
+  }
+
+  /** The number of a read that starts now: of two, the greater one is the newer, whichever ends first. */
+  order(): number {
+    return ++this.reads
+  }
+
+  /** The last text of the bot in a chat, as it is now. */
+  async last(id: string, on?: string): Promise<LastText> {
+    return lastText(await this.cli.readChat(id, READ_MAX, on))
   }
 
   /** The language the person last spoke in a chat: as it reads now, else as last sent there from here. */
@@ -286,17 +290,18 @@ export class Turns {
         // The conversation was replaced, or the person changed or took the message out of the queue in Orca.
         if (told?.status === 'fenced' || (told?.status === 'unproven' && GONE.has(told.reason ?? ''))) return lost()
         const ended = told?.status === 'done' || told?.status === 'shared'
+        const order = this.order()
         const read = await this.cli.readChat(chat.id, READ_MAX, chat.on)
         if (over()) return
         tries++
         const got = textsAfter(read, turn)
         if (ended) {
           // Nothing written yet: the chat may take an instant to show it, unless it is already on to the next message.
-          if (written(got.texts).length || got.behind.length || tries > 1) return this.finish(turn, read, told.outcome)
+          if (written(got.texts).length || got.behind.length || tries > 1) return this.finish(turn, read, order, told.outcome)
         } else if (read.state !== 'working') {
           // With no state Orca does not know: only after looking for a while is it taken as ended.
-          if (got.found && got.texts.length && (read.state === 'done' || tries > 3)) return this.finish(turn, read, null)
-          if (tries > 3) return got.found ? this.finish(turn, read, null) : lost()
+          if (got.found && got.texts.length && (read.state === 'done' || tries > 3)) return this.finish(turn, read, order, null)
+          if (tries > 3) return got.found ? this.finish(turn, read, order, null) : lost()
         }
       } catch (error) {
         if (over()) return
@@ -310,7 +315,7 @@ export class Turns {
   }
 
   /** The turn ended: what is in the chat is its answer. A chat takes its messages in order, so the ones sent there before ended too, and are told first. */
-  private finish(turn: Turn, read: ChatRead, outcome: string | null): void {
+  private finish(turn: Turn, read: ChatRead, order: number, outcome: string | null): void {
     const before = this.waiting.slice(0, this.waiting.indexOf(turn)).filter((t) => t.chat.id === turn.chat.id)
     for (const t of [...before, turn]) {
       const { texts, closed, found, behind } = textsAfter(read, t)
@@ -321,18 +326,14 @@ export class Turns {
       // Somebody else's turn is already going on and nothing was written before it.
       const none = !texts.length && behind.length > 0
       if (found && !closed && !none) this.follow[t.chat.id] = { turn: t, texts: texts.length, at: this.now() }
-      this.end(t, () => this.tell(t, written(texts), read))
+      this.end(t, () => this.tell(t, written(texts), read, order))
     }
   }
 
-  private tell(turn: Turn, texts: string[], read: ChatRead): void {
+  private tell(turn: Turn, texts: string[], read: ChatRead, order: number): void {
     if (!texts.length) return this.events.silent(turn.bot)
-    const text = texts.join('\n\n')
-    const asked = clearLang(turn.text) ?? personLang(read)
-    const answer: TurnAnswer = { text, subject: '', at: this.now(), messageId: turn.key, chatId: turn.chat.id, ...(texts.length > 1 ? { last: texts.at(-1)! } : {}), ...(asked ? { asked } : {}) }
-    this.kept[turn.bot] = answer
     void this.save()
-    this.events.answer(turn.bot, answer)
+    this.events.answer(turn, { text: texts.at(-1)!, asked: clearLang(turn.text) ?? personLang(read), last: lastText(read), order, id: turn.key })
   }
 
   private end(turn: Turn, then: () => void): void {
@@ -357,6 +358,7 @@ export class Turns {
       return void this.save()
     }
     try {
+      const order = this.order()
       const read = await this.cli.readChat(id, READ_MAX, f.turn.chat.on)
       if (this.abort.signal.aborted || this.follow[id] !== f || read.state === 'working') return
       const { texts, closed, found } = textsAfter(read, f.turn)
@@ -364,7 +366,7 @@ export class Turns {
       if (closed || !found) delete this.follow[id]
       else if (texts.length > f.texts) Object.assign(f, { texts: texts.length, at: this.now() })
       if (closed || !found || more.length) void this.save()
-      if (more.length) this.tell(f.turn, more, read)
+      if (more.length) this.tell(f.turn, more, read, order)
     } catch (error) {
       this.log(`chat ${id} unreadable: ${(error as Error).message}`)
     }

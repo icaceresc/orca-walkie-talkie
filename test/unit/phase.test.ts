@@ -61,9 +61,7 @@ test('speaking: Triangle and Circle stop the reading, also with an unsent messag
   assert.equal(guideEs({ ...base, phase: 'speaking', hasText: true }).cancel, 'Callar')
 })
 
-test('Triangle goes on with a long answer, and after an error Cross tries again', () => {
-  assert.equal(guideEs({ ...base, phase: 'idle', hasAnswer: true, hasMore: true }).listen, 'Seguir oyendo')
-  assert.equal(guideEs({ ...base, phase: 'idle', hasAnswer: true, hasMore: true, speaking: true }).listen, 'Callar')
+test('after an error Cross tries again', () => {
   assert.equal(guideEs({ ...base, phase: 'error', hasText: true }).send, 'Reintentar')
   assert.match(hintEs({ ...base, phase: 'error', hasText: true }), /✕ reintenta/)
   assert.doesNotMatch(hintEs({ ...base, phase: 'error' }), /✕/)

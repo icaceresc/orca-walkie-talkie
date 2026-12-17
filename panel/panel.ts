@@ -146,8 +146,8 @@ function updateGuide(): void {
     phase,
     hasText: Boolean(box.value.trim()),
     aside: Boolean(state?.draftFor?.aside),
-    hasAnswer: Boolean(state?.answer),
-    hasMore: Boolean(state?.more),
+    // A chat still being read, or that could not be, has something for Triangle too.
+    hasAnswer: Boolean(state?.answer || state?.reading || state?.unread),
     canRetry: Boolean(state?.ask?.decisions.every((d) => d.picked)),
     speaking: Boolean(state?.speaking),
     canAccept: Boolean(state?.ask?.canAccept),
@@ -295,8 +295,8 @@ function render(next: WalkieState): void {
     answerEl.scrollTop = 0
   }
   if (next.answer && next.answer.at !== lastAnswerAt) {
-    // A new answer (not the one already shown when the panel loaded).
-    if (previous && previous.selected === next.selected) {
+    // An answer that arrived in the chat on screen, not what another chat already said.
+    if (next.answer.arrived && previous && previous.selected === next.selected && previous.chat?.id === next.chat?.id) {
       // An answer that arrives is what matters now.
       guideWanted = null
       chime('answer')
@@ -307,7 +307,8 @@ function render(next: WalkieState): void {
     lastAnswerAt = next.answer.at
   }
   showGuide()
-  answerEl.dataset.empty = bot ? t(lang, 'panel.answerHere', { bot: bot.name }) : ''
+  answerEl.dataset.empty = !bot ? '' : next.reading ? t(lang, 'status.readingChat') : next.unread ? t(lang, 'panel.chatUnread') : t(lang, 'panel.answerHere', { bot: bot.name })
+  answerEl.setAttribute('aria-busy', String(next.reading))
   // Stop applies to anything being read: another bot's answer or a bot name too.
   updateCancel()
   autoRead.checked = next.autoRead
@@ -688,7 +689,7 @@ voiceSelect.addEventListener('change', () => {
 /** Opened or closed by hand; until then the guide shows while there is no answer or question to show. */
 let guideWanted: boolean | null = null
 function showGuide(): void {
-  const open = guideWanted ?? Boolean(state?.selected && !state.answer && !state.ask)
+  const open = guideWanted ?? Boolean(state?.selected && !state.answer && !state.ask && !state.reading && !state.unread)
   guideEl.hidden = !open
   answerEl.hidden = open
   guideToggle.setAttribute('aria-expanded', String(open))

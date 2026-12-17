@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { readFileSync } from 'node:fs'
+import { symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { forgetAvatarIndex, readAvatar, readLocalBots } from '../../src/avatars.ts'
+import { forgetAvatarIndex, readAvatar, readLocalBots, readServerAvatar } from '../../src/avatars.ts'
 import { parseAsks, type Ask } from '../../src/bots.ts'
 import { ASK_POLL_MS, WalkieCore, type WalkieState, type Settings } from '../../src/core.ts'
 import { defaultVoiceFor, edgeVoice, VOICES, voiceFor } from '../../src/voices.ts'
@@ -524,6 +525,37 @@ test('readAvatar finds the bot by the name in its bot.json and returns its pictu
     assert.deepEqual(await readAvatar('nova\\..\\echo', root), { color: null, image: null })
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('readServerAvatar: the copy of the picture of a bot on a server, by its name and the server\'s', async () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'walkie-copies-'))
+  const root = path.join(base, 'avatars')
+  const none = { color: null, image: null }
+  const png = (mark: string) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(mark.repeat(20))])
+  const url = (b: Buffer) => `data:image/png;base64,${b.toString('base64')}`
+  try {
+    mkdirSync(path.join(root, 'sub'), { recursive: true })
+    writeFileSync(path.join(root, 'Nova@Studio.png'), png('a'))
+    writeFileSync(path.join(root, 'nova@attic.png'), png('b'))
+    writeFileSync(path.join(root, 'Echo@Studio.jpg'), Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('x'.repeat(20))]))
+    writeFileSync(path.join(root, 'Fake@Studio.png'), 'not a picture')
+    writeFileSync(path.join(root, 'Big@Studio.png'), Buffer.concat([png('c'), Buffer.alloc(7 * 1024 * 1024)]))
+    writeFileSync(path.join(base, 'Out@Studio.png'), png('d'))
+    writeFileSync(path.join(root, 'sub', 'In@Studio.png'), png('e'))
+    assert.deepEqual(await readServerAvatar('Nova', ['studio'], root), { color: null, image: url(png('a')) }, 'capitals do not matter')
+    assert.deepEqual(await readServerAvatar('Nova', ['Attic'], root), { color: null, image: url(png('b')) }, 'another bot of the same name has its own')
+    assert.deepEqual(await readServerAvatar('Nova', ['srv-1', 'Studio'], root), { color: null, image: url(png('a')) }, 'either name of the server')
+    assert.ok((await readServerAvatar('Echo', ['Studio'], root)).image?.startsWith('data:image/jpeg;base64,'))
+    for (const [name, server] of [['Nova', 'Cellar'], ['Fake', 'Studio'], ['Big', 'Studio'], ['../Out', 'Studio'], ['..\\Out', 'Studio'], ['sub/In', 'Studio'], ['sub\\In', 'Studio'], ['*', 'Studio']]) {
+      assert.deepEqual(await readServerAvatar(name, [server], root), none, `${name}@${server}`)
+    }
+    assert.deepEqual(await readServerAvatar('Nova', ['Studio'], path.join(base, 'missing')), none)
+    // A link that leaves the folder is not followed.
+    const linked = await symlink(path.join(base, 'Out@Studio.png'), path.join(root, 'Link@Studio.png')).then(() => true, () => false)
+    if (linked) assert.deepEqual(await readServerAvatar('Link', ['Studio'], root), none)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
   }
 })
 

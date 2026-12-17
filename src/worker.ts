@@ -5,7 +5,7 @@
 import type { OrcaWorkerApi, PanelsApi } from 'orca/worker'
 import './protocol.ts'
 import { OrcaCli, createRunner } from './bots.ts'
-import { readAvatar, readLocalBots, type AvatarInfo } from './avatars.ts'
+import { readAvatar, readLocalBots, readServerAvatar, type AvatarInfo } from './avatars.ts'
 import { WalkieCore, type CoreDeps, type StopOutcome, type WalkieState } from './core.ts'
 import { GlobalHotkey, Layer, type HotkeyAction, type HotkeyPress, type ScreenBounds } from './hotkey.ts'
 import { DualSensePad, FeedbackTracker, gainOf, type PadButton, type PadOutputs, type PadPort } from './pad.ts'
@@ -86,7 +86,8 @@ export type WorkerDeps = Pick<CoreDeps, 'voice' | 'now' | 'setTimer' | 'sleep'> 
   /** A file of settings to import once on the first start (src/importer.ts); absent in tests. */
   importFile?: string
   /** A bot's avatar as Orca shows it; absent in tests (no picture). */
-  avatar?: (name: string) => Promise<AvatarInfo>
+  /** `servers`: the names of its server, for a bot of a paired one. */
+  avatar?: (name: string, servers?: readonly string[]) => Promise<AvatarInfo>
   /** Starts the direct DualSense reader (walkie-pad.exe); absent in tests and on other platforms. */
   pad?: () => PadPort
   /** Makes the overlay over other apps; absent in tests and on other platforms (the open key then brings Orca forward). */
@@ -198,10 +199,10 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       // Only the bots Orca lists have a picture to give: the name is never a path.
       const who = String(name ?? '')
       const bot = c.state().bots.find((b) => b.key === who)
-      // The picture of a bot on a server is on that server: its initial is shown.
-      if (!bot || bot.server) return { color: null, image: null }
+      if (!bot) return { color: null, image: null }
       try {
-        return (await deps.avatar?.(who)) ?? { color: null, image: null }
+        // Its key ends in what Orca calls the server, which no other has; the name shown may be another.
+        return (await deps.avatar?.(bot.name, bot.server ? [bot.key.slice(bot.name.length + 1), bot.server] : undefined)) ?? { color: null, image: null }
       } catch {
         return { color: null, image: null }
       }
@@ -908,6 +909,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
           if (overlay && !press.orcaFront && c.currentSettings.overlay !== 'off') {
             const over = overlay
             if (!inView() && !capturing()) onOpen()
+            else c.lookAtChat()
             void over
               .open(press.foreground)
               .then(async (result) => {
@@ -984,7 +986,7 @@ const activate = createActivate((orca, notice) => {
     importFile: IMPORT_FILE,
     localBots: () => readLocalBots(),
     stt: process.platform === 'win32' ? new LocalStt({ log }) : undefined,
-    avatar: (name) => readAvatar(name),
+    avatar: (name, servers) => (servers ? readServerAvatar(name, servers) : readAvatar(name)),
     pad:
       process.platform === 'win32'
         ? () => {

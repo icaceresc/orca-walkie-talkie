@@ -30,10 +30,10 @@ de ese bot. El panel muestra lo que el bot escribió ahí, palabra por palabra.
    que ya está en la caja. El Triángulo mientras grabás frena y deja el texto sin enviar.
 4. **El Círculo** siempre nombra lo que hace en ese momento: *Descartar* al grabar, *Callar* mientras
    se lee una respuesta, *Borrar* con un mensaje sin enviar. Sin nada que hacer, está apagado.
-5. **Escuchar**: la respuesta se lee sola al llegar (lectura automática), o de nuevo cuando quieras.
-   De una larga se lee lo principal, y el Triángulo sigue con el resto. La velocidad se elige en el panel.
-   En pantalla la respuesta está siempre entera, con su formato; si el bot escribió varios textos en su
-   turno, se muestran todos en orden y se lee el último.
+5. **Escuchar**: la respuesta se lee sola al llegar (lectura automática), entera, o de nuevo cuando
+   quieras: el Triángulo la calla, y otra vez la empieza de nuevo. La velocidad se elige en el panel. En
+   pantalla está siempre el último texto del chat en el que estás, entero y con su formato, aunque nunca
+   le hayas hablado desde acá. Al cambiar de bot o de chat se muestra sin leerlo en voz alta.
 6. **Respondé la pregunta de un bot con la cruceta y la Cruz.** Cuando un bot te pregunta algo en
    Orca, el panel muestra las opciones y lee la pregunta en voz alta (con la lectura automática
    activa). La opción recomendada empieza marcada. **Arriba / abajo** mueven entre las opciones,
@@ -44,7 +44,7 @@ de ese bot. El panel muestra lo que el bot escribió ahí, palabra por palabra.
    se elige nada a ciegas. El **Cuadrado** responde por voz la pregunta que se ve: lo que digas va
    como respuesta a esa pregunta, en el chat donde se hizo. El **Círculo mantenido** 0,6 segundos dice
    que no. Solo se responde la pregunta que se ve: con el panel cerrado ningún botón responde nada. El bot recibe la respuesta como un
-   mensaje en ese chat; Orca deja el item en *Needs you* hasta que el propio bot lo mueva (no se
+   mensaje en ese chat, y lo que escribe ahí es lo que ves y escuchás; Orca deja el item en *Needs you* hasta que el propio bot lo mueva (no se
    encontró un comando para que un plugin responda la tarjeta como lo hacen sus respuestas rápidas).
 
 El panel muestra un paso a la vez (Escuchando, Transcribiendo, Pensando, Hablando) con un color por
@@ -137,7 +137,7 @@ catálogo: corrélos desde un clon de este repositorio (el comando de arriba), s
 instalaste el plugin.
 
 Aprobá lo que muestra. Pide su propio almacenamiento y ajustes, `workspace:read` para abrir su
-buzón de respuestas (solo para las preguntas de un bot) en el espacio de trabajo al frente, y `workspace:write` para ocultar la barra
+buzón de respuestas (solo para un bot o una pregunta sin chat abierto) en el espacio de trabajo al frente, y `workspace:write` para ocultar la barra
 lateral derecha cuando la tecla de abrir/cerrar cierra el panel. Abrí el panel **Walkie Talkie for Orca**
 (ícono de bot) en la barra lateral derecha.
 
@@ -245,6 +245,8 @@ Ajustes → Plugins → Walkie Talkie for Orca.
   **Volumen**.
 - **Una voz por bot**: se elige en el panel bajo el nombre del bot; hay catorce voces en español,
   cada una emparejada con una inglesa del mismo género.
+- **La foto de un bot de un servidor vinculado** no está en esta computadora: poné una copia en
+  `%LOCALAPPDATA%\walkie\avatars\<nombre>@<servidor>.png` (también jpg o webp).
 - **Respuesta del DualSense** y **fuerza de la vibración**.
 
 ## Cómo funciona
@@ -255,13 +257,14 @@ o escribís entra en el chat del bot como un mensaje tuyo (`orca agent send`), s
 después de una respuesta se vuelve a mirar el chat, porque un bot puede decir «ya lo miro» y escribir el
 resultado después.
 
-Dos cosas siguen yendo por correo (`orca orchestration send`): tu respuesta a la pregunta de un bot y el
-primer mensaje a un bot que todavía no tiene chat. Para eso se abre una pestaña de terminal chica
+Tu respuesta a la pregunta de un bot va igual, al chat que la hizo. Dos cosas siguen yendo por correo
+(`orca orchestration send`): el primer mensaje a un bot que todavía no tiene chat, y la respuesta a una
+pregunta cuyo chat está cerrado o que Orca no lista. Para eso se abre una pestaña de terminal chica
 titulada "Walkie Talkie for Orca", que se queda hasta una hora después de la última respuesta; dejala
 abierta mientras esperás.
 
-Orca le da a un plugin solo la parte más nueva de un chat. Si un bot escribe un turno muy largo, al panel
-le pueden faltar los primeros textos: están en su chat. Un ayudante de
+Orca le da a un plugin solo la parte más nueva de un chat. Si el último texto quedó más
+atrás, después de muchísimas herramientas seguidas, el panel dice que no lo pudo leer: está en su chat. Un ayudante de
 PowerShell reproduce el audio, otro tiene las teclas globales, y un proceso de Python graba el
 micrófono y corre Whisper (se descarga de memoria tras 10 minutos sin uso). La lógica del ciclo
 (`src/core.ts`) no importa nada de Orca.

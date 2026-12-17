@@ -90,6 +90,7 @@ function setup(options: { settings?: Record<string, unknown>; storage?: Record<s
 test('the state carries the interface language: English until Orca\'s is known, then Orca\'s', async () => {
   const x = setup()
   await x.core.start()
+  await tick()
   assert.equal(x.core.state().lang, 'en')
   assert.equal(x.core.state().detail, 'Ready.')
   x.core.setLocale('es-AR')

@@ -250,7 +250,7 @@ test('9: a short Options, or Create + Options in any order, stops nothing', asyn
     await sleep(HOLD)
     w.up('options')
     assert.equal((await w.state()).notice, null)
-    assert.ok(!w.calls.some((c) => c[0] === 'agent'))
+    assert.ok(!w.calls.some((c) => c[0] === 'agent' && c[1] !== 'read'))
   })
 })
 

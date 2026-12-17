@@ -1,7 +1,8 @@
 // Random sequences of presses, questions, slow or failing sends and restarts, on the whole worker
 // with a made-up Orca and a made-up clock. After every step: a message reaches a bot at most once,
 // only where it was said to or where the person chose, none disappears unless it was deleted, and an
-// answer carries the option that was highlighted. What arrived, which questions are open and what
+// answer carries the option that was highlighted, goes to the chat that asked and is given once. The
+// text on screen is always of the chat on screen, and its last one once it was read. What arrived, which questions are open and what
 // each chat holds is asked of the made-up Orca, never of the plugin.
 // A failure prints the seed and the steps: SEQ_SEED=<seed> node --test test/unit/sequences.test.ts
 // SEQ_SEEDS=<how many> runs more of them.
@@ -42,7 +43,8 @@ type Said = {
   unconfirmed?: string | null
   arrived: number
 }
-type Question = { id: string; parts: number }
+/** `chat`: where it was asked; one `for-…` is not listed by Orca, so its answer goes by mail. */
+type Question = { id: string; parts: number; chat: string }
 type Delivery = 'ok' | 'refused' | 'arrived, unconfirmed' | 'lost, unconfirmed'
 
 async function run(seed: number, steps: string[]): Promise<void> {
@@ -58,15 +60,25 @@ async function run(seed: number, steps: string[]): Promise<void> {
   const chosen: Record<string, string> = {}
   /** The questions whose answer got to their bot. */
   const given = new Set<string>()
+  /** The questions whose answer Orca confirmed to the plugin that is running. */
+  const confirmed = new Set<string>()
+  /** Where each question was asked, and the last answer that got there since its options last changed. */
+  const askedIn: Record<string, string> = {}
+  const lastAnswer: Record<string, string> = {}
   const byId = new Map<string, { messageId: string; content: string }>()
   let problems: string[] = []
   let delivery: Delivery = 'ok'
   let slow = false
   /** Orca does not let the chats be read. */
   let blind = false
+  /** Reads of chats take long: each gives what the chat said when it was asked. */
+  let lazy = false
+  let reading: (() => void)[] = []
+  let texts = 0
   /** The sends under way: `go` ends them, `lands` is the message getting there by itself. */
   let held: { go: () => void; lands: () => void }[] = []
   let count = 0
+  let killed = false
   let generation = 0
   const tokens = (text: string) => [...text.matchAll(/w\d+/g)].map((m) => m[0])
 
@@ -74,8 +86,13 @@ async function run(seed: number, steps: string[]): Promise<void> {
   const land = (bot: string, chat: string | null, body: string, how: Delivery) => {
     const content = JSON.stringify([bot, chat, body])
     if (process.env.SEQ_LOG) steps.push(`  -> ${content}`)
-    const ask = chat?.startsWith('for-') ? chat.slice(4) : null
-    if (ask) given.add(ask)
+    const ask = /^On "part \d of (q\d+)\?"/.exec(body)?.[1] ?? null
+    if (ask) {
+      if (lastAnswer[ask] === content) problems.push(`${ask} got the same answer twice: ${body}`)
+      lastAnswer[ask] = content
+      if ((chat ?? `home-${bot}`) !== askedIn[ask]) problems.push(`${ask} was asked in ${askedIn[ask]} and answered in ${chat}`)
+      given.add(ask)
+    }
     for (const word of tokens(body)) {
       const s = said.get(word)
       if (!s) { problems.push(`${word} was never said`); continue }
@@ -85,9 +102,15 @@ async function run(seed: number, steps: string[]): Promise<void> {
       if (s.arrived && !s.changed && !otherPart) problems.push(`${word} arrived twice (now ${content})`)
       s.arrived++
       s.changed = false
-      s.unconfirmed = how === 'ok' ? null : content
+      s.unconfirmed = how === 'ok' && !killed ? null : content
       if (bot !== s.for.bot || ask !== s.for.ask || (ask === null && chat !== s.for.chat)) problems.push(`${word} was for ${JSON.stringify(s.for)} and went to ${bot} ${chat}`)
     }
+  }
+  /** Orca told the plugin that it got there. */
+  const confirm = (body: string) => {
+    if (killed) return
+    for (const word of tokens(body)) said.get(word)!.unconfirmed = null
+    for (const [, ask] of body.matchAll(/ of (q\d+)\?"/g)) confirmed.add(ask)
   }
   /** `agent send`: straight into a chat. */
   const direct = (args: string[], how: Delivery): RunResult => {
@@ -95,21 +118,23 @@ async function run(seed: number, steps: string[]): Promise<void> {
     const [place, bot] = args[2].replace('orca_session_id:', '').split('-')
     if (!again) land(bot, place === 'home' ? null : `${place}-${bot}`, args[3], how)
     const result = chats.run(args) as RunResult
-    if (how === 'ok') for (const word of tokens(args[3])) if (result.code === 0) said.get(word)!.unconfirmed = null
+    if (how === 'ok' && result.code === 0) confirm(args[3])
     return result
   }
-  /** `orchestration send`: the answers to questions. */
+  /** `orchestration send`: the answers to questions of a chat Orca does not list. */
   const arrive = (args: string[], body: string, how: Delivery) => {
     const value = (flag: string) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null)
     const id = value('--retry-request')!
     const bot = value('--to')!.slice(4)
     const chat = value('--chat')
+    if (!chat?.startsWith('for-')) problems.push(`a message for ${chat} of ${bot} went by mail`)
     const content = JSON.stringify([bot, chat, body])
     const known = byId.get(id)
-    if (known && how === 'ok') for (const word of tokens(body)) said.get(word)!.unconfirmed = null
+    if (known && how === 'ok' && known.content === content) confirm(body)
     if (known) return known.content === content ? ok({ messageId: known.messageId }) : refused('request_mismatch')
     byId.set(id, { messageId: `msg_${byId.size + 1}`, content })
     land(bot, chat, body, how)
+    if (how === 'ok') confirm(body)
     return ok({ messageId: byId.get(id)!.messageId })
   }
 
@@ -120,10 +145,15 @@ async function run(seed: number, steps: string[]): Promise<void> {
   let shown = ''
   let backAt = -Infinity
   const inBox = new Set<string>()
+  /** The last text shown of each chat: they are numbered. */
+  const newest: Record<string, number> = {}
   const paint = (s: WalkieState) => {
     const id = s.ask?.eventId ?? null
     if (id !== onScreen) askAt = clock
     onScreen = id
+    const [, at, n] = /^(\S+) says (\d+)$/.exec(s.answer?.text ?? '') ?? []
+    if (at && Number(n) < (newest[at] ?? 0)) problems.push(`${at} went back from ${newest[at]} to ${n}`)
+    if (at) newest[at] = Number(n)
     for (const t of tokens(s.draft)) {
       if (inBox.has(t) && !tokens(shown).includes(t)) backAt = clock
       inBox.add(t)
@@ -144,22 +174,26 @@ async function run(seed: number, steps: string[]): Promise<void> {
       if (verb === 'bot chats') return ok({ chats: ['home', 'garden'].map((c) => ({ id: `${c}-${args.includes('Atlas') ? 'Atlas' : 'Orion'}`, title: c, home: c === 'home', lastActivityAt: 1 })) })
       if (verb === 'bot item') {
         const q = questions[args.includes('Atlas') ? 'Atlas' : 'Orion']
-        const decisions = Array.from({ length: q?.parts ?? 0 }, (_, i) => ({ question: `part ${i}?`, replies: [{ label: 'yes', recommended: true }, { label: 'later' }, { label: 'never' }] }))
-        return ok({ items: q ? [{ number: 1, title: q.id, status: 'needs_you', chat: { id: `for-${q.id}` }, question: { eventId: q.id, gist: '', decisions } }] : [] })
+        const decisions = Array.from({ length: q?.parts ?? 0 }, (_, i) => ({ question: `part ${i} of ${q!.id}?`, replies: [{ label: 'yes', recommended: true }, { label: 'later' }, { label: 'never' }] }))
+        return ok({ items: q ? [{ number: 1, title: q.id, status: 'needs_you', chat: { id: q.chat }, question: { eventId: q.id, gist: '', decisions } }] : [] })
       }
       if (verb === 'terminal create') return ok({ terminal: { handle: 'term_mail' } })
       if (verb === 'orchestration check') return new Promise((r) => options.signal?.addEventListener('abort', () => r(ok({ messages: [] }))))
-      if (verb === 'agent read') return blind ? refused('runtime_unavailable') : chats.run(args, options)!
+      if (verb === 'agent read') {
+        const now = blind ? refused('runtime_unavailable') : chats.run(args, options)!
+        if (!lazy) return now
+        await new Promise<void>((r) => reading.push(r))
+        return mine === generation ? now : never
+      }
       if (verb === 'agent wait') return chats.run(args, options)!
       const mail = verb === 'orchestration send'
       if (!mail && verb !== 'agent send') return ok({})
       const how = delivery
-      if (mail) {
-        const ask = args[args.indexOf('--chat') + 1].slice(4)
-        for (const [, part, reply] of (options.input ?? '').matchAll(/^On "part (\d)\?": (.*)\.$/gm)) {
-          const want = chosen[`${ask} ${part}`]
-          if (!tokens(reply).length && reply !== want) problems.push(`part ${part} of ${ask} got "${reply}" and "${want}" was chosen`)
-        }
+      for (const [, part, ask, reply] of (mail ? (options.input ?? '') : args[3]).matchAll(/^On "part (\d) of (q\d+)\?": (.*)\.$/gm)) {
+        const again = mail ? byId.has(args[args.indexOf('--retry-request') + 1]) : args.includes('--retry-request')
+        if (confirmed.has(ask) && !again) problems.push(`${ask} was answered again`)
+        const want = chosen[`${ask} ${part}`]
+        if (!tokens(reply).length && reply !== want) problems.push(`part ${part} of ${ask} got "${reply}" and "${want}" was chosen`)
       }
       const lands = () => (mail ? arrive(args, options.input ?? '', how) : direct(args, how))
       if (slow) {
@@ -250,8 +284,13 @@ async function run(seed: number, steps: string[]): Promise<void> {
     const unsent = JSON.stringify(storage.draftFor)
     for (const [word, s] of said) if (ask && word !== by && s.for.ask === ask && s.for.part === part && !tokens(unsent).includes(word)) s.replaced = true
   }
-  const choose = (ask: NonNullable<WalkieState['ask']>, label: string) => {
-    chosen[`${ask.eventId} ${ask.current}`] = label
+  const choose = ({ ask: at, status }: WalkieState, label: string) => {
+    const ask = at!
+    // While an answer is going out no press changes it.
+    if (status === 'sending') return
+    const part = `${ask.eventId} ${ask.current}`
+    if (chosen[part] !== label) delete lastAnswer[ask.eventId]
+    chosen[part] = label
     answered({ bot: '', chat: null, ask: ask.eventId, part: ask.current })
   }
   /** The words just said: whose they are, decided when their recording started. */
@@ -274,6 +313,18 @@ async function run(seed: number, steps: string[]): Promise<void> {
     await by()
     if (free && (await w.state()).draftFor?.lost) mine.forEach((m, i) => (m.for = was[i]))
     if (early) for (const t of tokens(pressed.draft)) if (said.get(t)!.arrived > left.get(t)!) problems.push(`${t} left by a press that came too soon`)
+  }
+
+  /** Each text names its chat. */
+  const tell = (chat: string) => `${chat} says ${++texts}`
+  const letRead = async () => {
+    while (reading.length) {
+      const going = reading
+      reading = []
+      // In any order.
+      for (const go of going.sort(() => next() - 0.5)) go()
+      await flush()
+    }
   }
 
   const actions: Record<string, () => Promise<void>> = {
@@ -305,9 +356,10 @@ async function run(seed: number, steps: string[]): Promise<void> {
     },
     cross: async () => {
       if (recording) return actions.talk()
-      const { ask, draft, draftFor } = await look()
+      const s = await look()
+      const { ask, draft, draftFor } = s
       // With nothing in the box that a press may send, it gives the highlighted option.
-      if (ask && (!draft || draftFor?.aside) && ask.cursor >= 0) choose(ask, ask.decisions[ask.current].options[ask.cursor].label)
+      if (ask && (!draft || draftFor?.aside) && ask.cursor >= 0) choose(s, ask.decisions[ask.current].options[ask.cursor].label)
       await leave(() => tap('cross'))
     },
     press: async () => {
@@ -338,8 +390,25 @@ async function run(seed: number, steps: string[]): Promise<void> {
     down: () => tap('down'),
     right: () => tap('right'),
     say: async () => {
-      for (const chat of [...chats.working]) if (next() < 0.7) chats.say(chat, `answer ${clock}`)
+      for (const chat of [...chats.working]) if (next() < 0.7) chats.say(chat, ...(next() < 0.2 ? ['NO_REPLY'] : next() < 0.3 ? [tell(chat), tell(chat)] : [tell(chat)]))
       await flush()
+    },
+    /** The person writes in a chat from Orca. */
+    byHand: async () => {
+      chats.type(`${pick(['home', 'garden'])}-${pick(['Orion', 'Atlas'])}`, `by hand ${++texts}`)
+      await flush()
+    },
+    /** What was read of the chat on screen is how it ends. */
+    read: async () => {
+      blind = lazy = false
+      await letRead()
+      await wait(20_000)
+      await flush()
+      const s = await look()
+      const at = s.chat!.home ? `home-${s.selected}` : `garden-${s.selected}`
+      const want = (chats.entries[at] ?? []).flatMap((e) => (e.kind === 'message' && e.role === 'assistant' && e.text !== 'NO_REPLY' ? [e.text] : [])).at(-1) ?? null
+      if ((s.answer?.text ?? null) !== want) problems.push(`${at} ends in "${want}" and shows "${s.answer?.text}"`)
+      if (s.reading || s.unread) problems.push(`${at} was read and it does not say so`)
     },
 
     circle: () => circle(40),
@@ -353,11 +422,14 @@ async function run(seed: number, steps: string[]): Promise<void> {
       const target = { bot: s.selected!, chat: s.chat!.home ? null : `garden-${s.selected}`, ask, part: s.ask?.current }
       await w.request('draft.here')
       for (const t of tokens(s.draft)) Object.assign(said.get(t)!, { for: target, changed: true })
+      answered(target) // they take the place of what that part had
       if (recording) recording = target
     },
     question: async () => {
       const bot = pick(['Orion', 'Atlas'])
-      questions[bot] = { id: `q${clock}`, parts: pick([1, 2]) }
+      const id = `q${clock}`
+      questions[bot] = { id, parts: pick([1, 2]), chat: pick([`home-${bot}`, `garden-${bot}`, `for-${id}`]) }
+      askedIn[id] = questions[bot]!.chat
       await seen()
     },
     close: async () => {
@@ -368,18 +440,23 @@ async function run(seed: number, steps: string[]): Promise<void> {
       delivery = pick(['ok', 'ok', 'refused', 'arrived, unconfirmed', 'lost, unconfirmed'] as const)
       slow = next() < 0.4
       blind = next() < 0.25
-      steps.push(`  (${delivery}${slow ? ', slow' : ''}${blind ? ', chats unreadable' : ''})`)
+      lazy = next() < 0.25
+      steps.push(`  (${delivery}${slow ? ', slow' : ''}${blind ? ', chats unreadable' : ''}${lazy ? ', chats read slowly' : ''})`)
     },
     arrive: async () => {
       const going = held
       held = []
       for (const { go } of going) go()
       await flush()
+      await letRead()
     },
     restart: async () => {
       generation++ // killed: nothing it had under way goes on, but Orca may already have it
+      killed = true
       for (const { lands } of held) if (next() < 0.5) lands()
+      killed = false
       held = []
+      reading = []
       timers = []
       recording = null
       w = await start()
@@ -393,7 +470,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
   const circle = async (hold: number) => {
     const s = await look()
     const early = clock - backAt < 600
-    if (hold > 600 && s.ask && !recording) choose(s.ask, 'No, do not do it')
+    if (hold > 600 && s.ask && !recording) choose(s, 'No, do not do it')
     const from = w.events.length
     await tap('circle', hold)
     const what = w.events.slice(from).filter((e) => e.event === 'cancelled').map((e) => (e.payload as { what: string }).what)
@@ -405,7 +482,7 @@ async function run(seed: number, steps: string[]): Promise<void> {
   }
 
   await wait(1_000)
-  const names = ['talk', 'talk', 'talk', 'keep', 'cross', 'cross', 'cross', 'circle', 'hold', 'r1', 'r2', 'here', 'question', 'question', 'close', 'send', 'send', 'arrive', 'arrive', 'restart', 'press', 'type', 'erase', 'up', 'down', 'down', 'right', 'say', 'say']
+  const names = ['talk', 'talk', 'talk', 'keep', 'cross', 'cross', 'cross', 'circle', 'hold', 'r1', 'r2', 'here', 'question', 'question', 'close', 'send', 'send', 'arrive', 'arrive', 'restart', 'press', 'type', 'erase', 'up', 'down', 'down', 'right', 'say', 'say', 'byHand', 'read', 'read']
   for (let i = 0; i < STEPS; i++) {
     const name = pick(names)
     const pause = pick([310, 310, 700, 1_100])
@@ -421,6 +498,9 @@ async function run(seed: number, steps: string[]): Promise<void> {
     for (const [word, m] of said) {
       if (!m.arrived && !m.deleted && !m.replaced && !new RegExp(`\\b${word}\\b`).test(kept)) problems.push(`${word} disappeared (box before: "${before}", now: "${s.draft}", waiting: ${s.draftsWaiting}, saved: ${kept.slice(0, 600)})`)
     }
+    if (s.ask && confirmed.has(s.ask.eventId)) problems.push(`${s.ask.eventId} was answered and it is asked again`)
+    const here = s.chat && `${s.chat.home ? 'home' : 'garden'}-${s.selected} says `
+    if (s.answer && !s.answer.text.startsWith(here!)) problems.push(`"${s.answer.text}" is shown as if ${here}it`)
     assert.deepEqual(problems, [])
     await wait(pause)
     if (recording && !(await w.listening())) recording = null
