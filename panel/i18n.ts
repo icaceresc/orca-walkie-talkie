@@ -1,5 +1,5 @@
 // The words the plugin shows, in English and Spanish. One module for the panel and the worker
-// (no DOM, no Orca), so the screen, the status bar and the messages agree. The language follows
+// (no DOM, no Orca), so the screen and the messages agree. The language follows
 // Orca's own (`orca.locale` in the panel), unless the "Interface language" setting forces one.
 // What Orca itself draws from the manifest (command titles, the settings page) is English only:
 // the manifest has no translations for a plugin's own strings.
@@ -222,10 +222,6 @@ const EN = {
   'cmd.discarded': 'recording discarded',
   'cmd.deleted': 'message deleted',
   'cmd.stopped': 'reading stopped',
-  'bar.sending': ' · sending',
-  'bar.waiting': ' · waiting',
-  'bar.speaking': ' · speaking',
-  'bar.error': ' · error',
   'cmd.repeated': 'repeated press ignored.',
   'cmd.draftOther': 'there is an unsent message for someone else in the box.',
   'cmd.draftHidden': 'there are words whose question or chat is gone: look at them in the panel first.',
@@ -244,7 +240,6 @@ const EN = {
   'cmd.noFocus': 'the message box could not take focus.',
   'cmd.notInFront': 'Orca is not in front; press Win+H to dictate.',
   'cmd.nothingToCancel': 'nothing to cancel.',
-  'cmd.pressTalk': 'Press to talk.',
   'err.pickFirst': 'Pick a bot first.',
   'err.waitFirst': "Wait for {bot}'s first answer in its dedicated chat.",
   'err.botGone': 'Orca no longer lists {bot}: your words stay in the box.',
@@ -474,10 +469,6 @@ const ES: Record<MessageKey, string> = {
   'cmd.discarded': 'grabación descartada',
   'cmd.deleted': 'mensaje borrado',
   'cmd.stopped': 'lectura detenida',
-  'bar.sending': ' · enviando',
-  'bar.waiting': ' · esperando',
-  'bar.speaking': ' · hablando',
-  'bar.error': ' · error',
   'cmd.repeated': 'se ignoró la pulsación repetida.',
   'cmd.draftOther': 'hay un mensaje sin enviar para otro en el cuadro.',
   'cmd.draftHidden': 'hay palabras cuya pregunta o chat ya no está: miralas primero en el panel.',
@@ -496,7 +487,6 @@ const ES: Record<MessageKey, string> = {
   'cmd.noFocus': 'el cuadro del mensaje no pudo tomar el foco.',
   'cmd.notInFront': 'Orca no está al frente; presioná Win+H para dictar.',
   'cmd.nothingToCancel': 'no hay nada para cancelar.',
-  'cmd.pressTalk': 'Tocá para hablar.',
   'err.pickFirst': 'Elegí un bot primero.',
   'err.waitFirst': 'Esperá la primera respuesta de {bot} en su chat dedicado.',
   'err.botGone': 'Orca ya no muestra a {bot}: tus palabras quedan en el cuadro.',

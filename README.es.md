@@ -232,7 +232,7 @@ y estás de nuevo en el juego, con su ventana otra vez al frente.
 
 Ajustes → Plugins → Walkie Talkie for Orca.
 
-- **Idioma de la interfaz**: el panel, la barra de estado y los mensajes del propio plugin siguen el
+- **Idioma de la interfaz**: el panel y los mensajes del propio plugin siguen el
   idioma de Orca (español para cualquier variante, inglés para el resto); este ajuste fuerza inglés o
   español. Los títulos de los comandos y esta página de ajustes quedan siempre en inglés: Orca no
   traduce el manifiesto de un plugin.

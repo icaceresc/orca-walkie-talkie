@@ -228,7 +228,7 @@ front again.
 
 Settings → Plugins → Walkie Talkie for Orca.
 
-- **Interface language**: the panel, the status bar and the plugin's own messages follow Orca's
+- **Interface language**: the panel and the plugin's own messages follow Orca's
   language (English, or Spanish for any Spanish locale); this setting forces English or Spanish.
   Command titles and this settings page are always in English: Orca has no translations for a
   plugin's own manifest.

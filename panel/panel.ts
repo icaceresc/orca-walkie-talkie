@@ -777,7 +777,7 @@ setInterval(() => {
   if (!state || !state.bots.length) void call('state.get')
 }, 4_000)
 void (async () => {
-  // Tell the worker Orca's language (it keeps it for the status bar and its messages), then ask for the state.
+  // Tell the worker Orca's language (it keeps it for its messages), then ask for the state.
   await call('ui.locale', { locale: orca.locale ?? '' })
   reportVisible()
   const first = await call('state.get')

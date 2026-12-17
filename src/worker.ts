@@ -1,6 +1,6 @@
 /**
  * Walkie Talkie for Orca worker: a thin adapter that wires the Orca-free core (src/core.ts) to Orca:
- * commands and shortcuts, panel requests and posts, the status bar, storage and settings.
+ * commands and shortcuts, panel requests and posts, storage and settings.
  */
 import type { OrcaWorkerApi, PanelsApi } from 'orca/worker'
 import './protocol.ts'
@@ -22,7 +22,6 @@ import { piperInstalled, piperSynth } from './speech/piper.ts'
 
 export const PLUGIN_ID = 'walkie'
 export const PANEL_ID = 'walkie'
-const STATUS_ITEM = 'walkie'
 /**
  * One key press can reach both the panel's own keys and Orca's shortcut. Talk, Listen and bot
  * switching run once per action within this; Send needs nothing more (its lock and the cleared
@@ -93,9 +92,6 @@ export type WorkerDeps = Pick<CoreDeps, 'voice' | 'now' | 'setTimer' | 'sleep'> 
 /** The pad lock as the worker uses it; tests pass a fake. */
 export type PadLockPort = { engage(): Promise<PadLockResult>; release(): Promise<void>; recover(): Promise<void> }
 
-const TONE = { idle: 'neutral', sending: 'accent', waiting: 'accent', speaking: 'success', error: 'danger' } as const
-const WORD = { sending: 'bar.sending', waiting: 'bar.waiting', speaking: 'bar.speaking', error: 'bar.error' } as const
-
 let current: WalkieCore | null = null
 let currentHotkey: HotkeyPort | null = null
 let currentStt: SttPort | null = null
@@ -132,17 +128,7 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
       }) as PanelsApi['post']
     }
 
-    c.onChange((state) => {
-      panels.post('state', state)
-      void orca.host
-        .call('statusBar.update', {
-          id: STATUS_ITEM,
-          text: `${nameOf(state) || 'Walkie'}${state.status === 'idle' ? '' : t(state.lang, WORD[state.status])}`,
-          tone: TONE[state.status],
-          tooltip: `${PRODUCT}: ${state.detail} ${t(state.lang, 'cmd.pressTalk')}`
-        })
-        .catch(() => {})
-    })
+    c.onChange((state) => panels.post('state', state))
     c.onFocus((request) => panels.post('focus', request))
     orca.settings.onDidChange(() => void c.reloadSettings())
 

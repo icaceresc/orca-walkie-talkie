@@ -96,7 +96,7 @@ test('the state carries the interface language: English until Orca\'s is known, 
   assert.equal(x.core.state().lang, 'es')
   assert.equal(x.core.state().detail, 'Listo.')
   await tick()
-  assert.equal(x.s.data.locale, 'es-AR', 'remembered, so the status bar is right before a panel opens')
+  assert.equal(x.s.data.locale, 'es-AR', 'remembered, so its messages are right before a panel opens')
   await x.core.dispose()
   const again = setup({ storage: { locale: 'es-AR' } })
   await again.core.start()

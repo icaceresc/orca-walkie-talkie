@@ -17,3 +17,21 @@ test('the panel logo is the full vector, with no pixel-grid copy', () => {
   const pixelCopies = readdirSync(path.join(root, 'panel')).filter((f) => /^logo-\d+/.test(f))
   assert.deepEqual(pixelCopies, [])
 })
+
+const { contributes } = JSON.parse(readFileSync(path.join(root, 'orca-plugin.json'), 'utf8')) as { contributes: { panels: { icon: { path: string; viewBox: string; mode: string } }[]; statusBarItems?: unknown; commands: { id: string }[] } }
+/** Drawn with horizontal and vertical steps only: the squares of a pixel grid. */
+const squares = (d: string) => !/[lcsqta]/i.test(d)
+
+test('the sidebar icon is the outline of the logo, not a drawing made of squares', () => {
+  const { icon } = contributes.panels[0]
+  assert.ok(squares('M28 2h1v1h-1zM27 3h2v1h-2z'), 'the old one is recognized')
+  assert.ok(!squares(icon.path))
+  assert.ok(!/[hv]-?1(?![\d.])/i.test(icon.path), 'no one-unit steps')
+  assert.equal(icon.mode, 'fill')
+})
+
+test('nothing is added to the status bar; Talk is still a command', () => {
+  assert.equal(contributes.statusBarItems, undefined)
+  assert.doesNotMatch(readFileSync(path.join(root, 'src', 'worker.ts'), 'utf8'), /statusBar/)
+  assert.ok(contributes.commands.some((c) => c.id === 'talk'))
+})
