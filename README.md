@@ -88,21 +88,37 @@ question only when the answer can be sent to the chat where it was asked. The D-
 while the panel is closed (or hidden), so it never gets in the way in a game; with the panel open
 it acts like the other buttons.
 
-### While the overlay is open, the game does not hear the controller
+### While the overlay is open, only the plugin hears the controller
 
-With the overlay open over a game, a button pressed on the panel would also reach the game. So,
-only while the overlay is open, the plugin hides DSX's virtual Xbox 360 pad from the game with
-[HidHide](https://github.com/nefarius/HidHide), and shows it again when the overlay closes (also at
-the next start, if Orca was closed in between). Nothing is changed for good in DSX or HidHide.
-Limits: it needs HidHide installed with its hiding switched on (otherwise it does nothing and the
-game keeps the controller). Tried live with a program that is not in HidHide's list: one that opens
-the pad while the overlay is open finds no controller, and gets it back when the overlay closes; but
-a program that already had the pad open before the overlay opened keeps reading it (Windows keeps
-its open handle), so a game that is already running may still hear the buttons. A pad that does not
-go through DSX's virtual pad is not hidden, and neither is a real Xbox controller (it has the same
-vendor and product ids, so the plugin asks Windows whether each pad hangs off DSX's virtual USB hub
-and hides only the ones that do). It is **off by default**: the setting **Controller while the
-overlay is open** turns it on.
+With the overlay open, a button pressed on the panel would also reach the game behind it. The setting
+**Controller while the overlay is open** sets the controller apart for that time, and gives it back when
+the overlay closes. It is **off by default**: cutting off a program that already had the controller open
+has not been tried on a real device yet.
+
+- It needs [HidHide](https://github.com/nefarius/HidHide) with its hiding switched on. The plugin hides
+  DSX's virtual pad, and a DualSense by USB if HidHide lets the plugin's reader see it
+  (`scripts\install-pad.ps1` asks for that). It never changes HidHide's program list or switches, nor DSX.
+- **A program that already had the controller open**, as a running game does, goes on hearing it unless
+  the device is restarted, and Windows only lets an administrator do that. Run this once, from a clone of
+  this repository, with an administrator account; Windows asks for permission:
+
+  ```powershell
+  powershell -NoProfile -File scripts\install-padlock.ps1
+  ```
+
+  It makes a Windows task with no schedule that can only restart virtual pads of ViGEm and the DualSense.
+  There is no service. `-WhatIf` says what it does, `-Remove` undoes it. Without it the panel says that
+  those programs still hear the controller.
+- **What a game sees**: its controller disconnects when the overlay opens and comes back when it closes.
+  Many games pause, and some ask for a button. Both take a few seconds.
+- **If Orca closes, crashes or hangs**, a small process that only lives while the overlay is open gives
+  the controller back, in about 15 seconds at most if it hung. After a power cut, the next start of Orca does.
+- **Not covered**: a real Xbox controller (never touched); a DualSense by Bluetooth; a DualSense that
+  other programs read directly while DSX also runs, unless DSX already hides it; and a touchpad or stick
+  that DSX or Steam turns into a mouse or keys, which goes to the window in front: the overlay. Steam
+  Input stops only because Steam itself loses the controller.
+- To check it: `scripts\pad\check-padlock.ps1` makes a virtual pad for a moment, opens it as a game would
+  and counts what it receives before, during and after the overlay.
 
 ## Requirements
 
@@ -216,9 +232,8 @@ front again.
 - **Windows and borderless full screen** work. A game in true **exclusive full screen** cannot be
   drawn over by any other window: the key then falls back to bringing Orca forward. Use a window or
   borderless full screen.
-- The game still sees the DualSense (through DSX or Steam Input) while the overlay is open: pressing
-  Square in the overlay is also a press in the game. The overlay is meant for pauses; use the
-  keyboard (F14-F19) or the touchpad if that matters.
+- Unless the controller is set apart (above), the game still hears it while the overlay is open: pressing
+  Square in the overlay is also a press in the game.
 - Local Whisper dictation works in it; **Windows voice typing (Win+H)** needs Orca in front, so
   press Win+H yourself in the overlay's message box, or use local Whisper.
 - The setting **Open key with another app in front** switches between the overlay and the old

@@ -88,21 +88,37 @@ Cruz responde la pregunta de un bot solo si la respuesta puede enviarse al chat 
 cruceta no hace nada con el panel cerrado (u oculto), así que nunca molesta en un juego; con el
 panel abierto actúa como los demás botones.
 
-### Con la capa abierta, el juego no oye el mando
+### Con la capa abierta, solo el plugin oye el mando
 
-Con la capa abierta sobre un juego, un botón apretado en el panel llegaría también al juego. Por
-eso, solo mientras la capa está abierta, el plugin oculta al juego el mando virtual Xbox 360 de DSX
-con [HidHide](https://github.com/nefarius/HidHide), y lo vuelve a mostrar al cerrarla (también al
-próximo arranque, si Orca se cerró en el medio). Nada cambia para siempre en DSX ni en HidHide.
-Límites: necesita HidHide instalado y con el ocultamiento activado (si no, no hace nada y el juego
-conserva el mando). Probado en vivo con un programa que no está en la lista de HidHide: el que abre
-el mando con la capa abierta no encuentra ningún mando, y lo recupera al cerrarla; pero un programa
-que ya tenía el mando abierto antes de abrir la capa lo sigue leyendo (Windows conserva su
-descriptor abierto), así que un juego que ya está corriendo puede seguir oyendo los botones. Un
-mando que no pase por el mando virtual de DSX no se oculta, ni tampoco un mando Xbox real (tiene los
-mismos ids de fabricante y producto, así que el plugin le pregunta a Windows si cada mando cuelga del
-hub USB virtual de DSX y oculta solo los que sí). Viene **desactivado**: el ajuste **Mando con la capa
-abierta** lo activa.
+Con la capa abierta, un botón apretado en el panel llegaría también al juego de atrás. El ajuste
+**Controller while the overlay is open** aparta el mando por ese rato y lo devuelve al cerrarla. Viene
+**desactivado**: cortar a un programa que ya tenía abierto el mando todavía no se probó en un dispositivo real.
+
+- Necesita [HidHide](https://github.com/nefarius/HidHide) con el ocultamiento activado. El plugin oculta
+  el mando virtual de DSX, y un DualSense por USB si HidHide deja que lo vea el lector del plugin (eso lo
+  pide `scripts\install-pad.ps1`). Nunca cambia la lista de programas ni los interruptores de HidHide, ni DSX.
+- **Un programa que ya tenía abierto el mando**, como un juego en marcha, lo sigue oyendo salvo que se
+  reinicie el dispositivo, y Windows solo se lo permite a un administrador. Corré esto una vez, desde un
+  clon de este repositorio, con una cuenta de administrador; Windows pide permiso:
+
+  ```powershell
+  powershell -NoProfile -File scripts\install-padlock.ps1
+  ```
+
+  Crea una tarea de Windows sin horario que solo puede reiniciar mandos virtuales de ViGEm y el DualSense.
+  No hay ningún servicio. `-WhatIf` dice lo que hace y `-Remove` lo deshace. Sin eso, el panel avisa que
+  esos programas siguen oyendo el mando.
+- **Qué ve un juego**: su mando se desconecta al abrir la capa y vuelve al cerrarla. Muchos juegos se
+  ponen en pausa, y algunos piden un botón. Las dos cosas tardan unos segundos.
+- **Si Orca se cierra, falla o se cuelga**, un proceso chico que solo vive mientras la capa está abierta
+  devuelve el mando, en unos 15 segundos como mucho si se colgó. Tras un corte de luz, lo hace el próximo
+  arranque de Orca.
+- **No cubre**: un mando Xbox real (nunca se toca); un DualSense por Bluetooth; un DualSense que otros
+  programas leen directo mientras también corre DSX, salvo que DSX ya lo oculte; y un panel táctil o una
+  palanca que DSX o Steam convierten en ratón o teclas, que va a la ventana de adelante: la capa. Steam
+  Input se corta solo porque el propio Steam pierde el mando.
+- Para comprobarlo: `scripts\pad\check-padlock.ps1` crea un mando virtual por un momento, lo abre como un
+  juego y cuenta lo que recibe antes, durante y después de la capa.
 
 ## Requisitos
 
@@ -220,9 +236,8 @@ y estás de nuevo en el juego, con su ventana otra vez al frente.
 - Funciona con **ventana y pantalla completa sin bordes**. Un juego en **pantalla completa
   exclusiva** no admite que otra ventana se dibuje encima: ahí la tecla vuelve a traer Orca al
   frente. Usá ventana o pantalla completa sin bordes.
-- El juego sigue viendo el DualSense (por DSX o Steam Input) con la capa abierta: apretar Cuadrado en
-  la capa también es un botón en el juego. La capa está pensada para las pausas; si importa, usá el
-  teclado (F14-F19) o el panel táctil.
+- Si no se aparta el mando (más arriba), el juego lo sigue oyendo con la capa abierta: apretar Cuadrado
+  en la capa también es un botón en el juego.
 - El dictado con Whisper local funciona; el **dictado de Windows (Win+H)** necesita Orca al frente,
   así que apretá Win+H vos en el cuadro de mensaje de la capa, o usá Whisper local.
 - El ajuste **Open key with another app in front** alterna entre la capa y el comportamiento de

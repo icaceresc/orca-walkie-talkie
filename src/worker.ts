@@ -8,11 +8,11 @@ import { OrcaCli, createRunner } from './bots.ts'
 import { readAvatar, readLocalBots, readServerAvatar, type AvatarInfo } from './avatars.ts'
 import { WalkieCore, type CoreDeps, type StopOutcome, type WalkieState } from './core.ts'
 import { GlobalHotkey, Layer, type HotkeyAction, type HotkeyPress, type ScreenBounds } from './hotkey.ts'
-import { DualSensePad, FeedbackTracker, gainOf, type PadButton, type PadOutputs, type PadPort } from './pad.ts'
+import { PAD_EXE, DualSensePad, FeedbackTracker, gainOf, type PadButton, type PadOutputs, type PadPort } from './pad.ts'
 import { importOnce, IMPORT_FILE } from './importer.ts'
 import { PRODUCT, t, type MessageKey } from '../panel/i18n.ts'
 import { Overlay, type OverlayHelper } from './overlay.ts'
-import { hidHidePath, hidHideRunner, PadLock, viGEmConfirm, type PadLockResult } from './padlock.ts'
+import { hidHidePath, hidHideRunner, PadLock, startWatcher, taskRestart, viGEmConfirm, type PadLockResult } from './padlock.ts'
 import type { RequestHandler } from './overlay-server.ts'
 import path from 'node:path'
 import { Speaker } from './speaker.ts'
@@ -92,7 +92,7 @@ export type WorkerDeps = Pick<CoreDeps, 'voice' | 'now' | 'setTimer' | 'sleep'> 
   pad?: () => PadPort
   /** Makes the overlay over other apps; absent in tests and on other platforms (the open key then brings Orca forward). */
   overlay?: (config: OverlayConfig) => OverlayPort
-  /** Hides the controller from the game while the overlay is open (src/padlock.ts); absent in tests and without HidHide. */
+  /** Takes the controller away from every other program while the overlay is open (src/padlock.ts); absent in tests and without HidHide. */
   padLock?: () => PadLockPort | null
 }
 
@@ -863,6 +863,8 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
     void currentPadLock?.release().catch(() => {})
     const padLock = deps.padLock?.() ?? null
     currentPadLock = padLock
+    /** Said once each: the panel is for something else. */
+    const toldLock = new Set<string>()
     // A start: whatever an earlier run left hidden (it was stopped while the overlay was open) is shown again.
     void padLock?.recover().catch(() => {})
     if (deps.hotkey) {
@@ -914,10 +916,15 @@ export function createActivate(makeDeps: (orca: OrcaWorkerApi, notice: (message:
               .open(press.foreground)
               .then(async (result) => {
                 orca.log(`open/close key: overlay ${result}`)
-                // The game stops hearing the controller while the overlay is open (HidHide, only for that time).
-                if (result === 'opened' && padLock && c.currentSettings.overlayPadLock !== 'off') {
-                  await padLock.engage().then((locked) => orca.log(`pad lock: ${locked}`)).catch(() => {})
-                  if (!over.isOpen) void padLock.release().catch(() => {})
+                // Only this plugin hears the controller while the overlay is open.
+                if (result === 'opened' && deps.padLock && c.currentSettings.overlayPadLock !== 'off') {
+                  const locked = (await padLock?.engage().catch(() => 'failed' as const)) ?? 'missing'
+                  orca.log(`pad lock: ${locked}`)
+                  if (!over.isOpen) return void padLock?.release().catch(() => {})
+                  if (locked !== 'locked' && !toldLock.has(locked)) {
+                    toldLock.add(locked)
+                    c.showNotice(t(c.ui, `lock.${locked}`))
+                  }
                 }
                 // The overlay could not open (no browser, no picture of the screen): the old way, Orca forward.
                 if (result === 'failed') return orca.log(`open/close key: ${await layer.press(press)}`)
@@ -1015,9 +1022,14 @@ const activate = createActivate((orca, notice) => {
     padLock: () => {
       const exe = process.platform === 'win32' && process.env.LOCALAPPDATA ? hidHidePath() : null
       if (!exe) return null
+      const dir = path.join(process.env.LOCALAPPDATA!, 'walkie')
+      const file = path.join(dir, 'padlock.json')
       return new PadLock({
-        file: path.join(process.env.LOCALAPPDATA!, 'walkie', 'padlock.json'),
+        file,
         log,
+        reader: PAD_EXE,
+        restart: taskRestart(dir),
+        watch: startWatcher({ file, hidHide: exe }),
         run: hidHideRunner(exe),
         confirmVirtual: viGEmConfirm()
       })

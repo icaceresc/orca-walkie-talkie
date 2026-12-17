@@ -1088,6 +1088,23 @@ test('1.2.0 pad lock: the controller is hidden from the game only while the over
   await w4.deactivate()
 })
 
+test('pad lock: the panel says what is not covered, once; with everything covered, or the setting off, it says nothing', async () => {
+  const cases = [['partial', /install-padlock\.ps1/], ['stuck', /still hear it/], ['off', /HidHide is not hiding/], ['nothing', /no controller/], ['failed', /could not set/], [null, /not installed/], ['locked', null]] as const
+  for (const [result, says] of cases) {
+    const ov = fakeOverlay()
+    let press!: (p: HotkeyPress) => void
+    const make = (() => (result ? { engage: async () => result, release: async () => {}, recover: async () => {} } : null)) as NonNullable<WorkerDeps['padLock']>
+    const t = setup((onPress) => ((press = onPress), { front: async () => true, dispose: () => {} }), undefined, { overlay: ov.make, padLock: make })
+    const worker = await mount(t.main, { host: mockHost({ settings: { volume: 15, overlayPadLock: 'auto' } }) })
+    const notice = async () => ((await worker.request('state.get')) as WalkieState).notice
+    press({ action: 'open', foreground: '4242', orcaFront: false })
+    await new Promise((r) => setTimeout(r, 20))
+    if (says) assert.match((await notice()) ?? '', says)
+    else assert.equal(await notice(), null)
+    await worker.deactivate()
+  }
+})
+
 test('1.1 overlay: while it is open the keys and buttons act with the game in front, what is posted to panels reaches it, and its Esc closes it', async () => {
   let press!: (p: HotkeyPress) => void
   const ov = fakeOverlay()

@@ -28,6 +28,7 @@ The whole conversation from the controller, with no keyboard. It needs Orca 1.4.
 - The button in Orca's bottom status bar no longer shows. The panel says the bot and what it is doing, and the Talk command stays. The plugin still declares the item, hidden as soon as it starts: Orca needs it to start the plugin on its own and keep the controller working with the panel closed.
 - The panel shows the microphone in use, how long a slow bot has been working, and a map of the buttons ("?").
 - A bot on a paired server can have its picture: put a copy in `%LOCALAPPDATA%\walkie\avatars\<name>@<server>.png` (or jpg, webp).
+- **The setting that sets the controller apart while the overlay is open covers more** (still off by default): also a DualSense by USB without DSX, and, once you give permission with `scripts/install-padlock.ps1`, the programs that already had the controller open. A small process gives the controller back if Orca closes, crashes or hangs. The panel says what is not covered.
 - Fix: when Orca started in the tray, or its window took long to appear, the open key and the touchpad stayed dead until the plugin was restarted. It now looks for the window again until it is there.
 - Fix: with Orca just minimized, the open key could bring Orca back in place of opening the overlay over the desktop.
 - Fix: a controller that disconnects, or a microphone that is unplugged, closes the recording and keeps the words. A recording never passes two minutes. A microphone that does not open is named.
