@@ -57,6 +57,18 @@ test('#1 the usual order still works: send returns, then the answer arrives', as
   await mailbox.dispose()
 })
 
+test('the language of what was mailed goes with its answer, and is known for the bot', async () => {
+  const { f, mailbox, answers } = setup()
+  await mailbox.load()
+  const id = await ask(mailbox, 'Orion', { body: 'Contá las sillas de la casa' })
+  assert.equal(mailbox.askedLang('Orion'), 'es')
+  assert.equal(mailbox.askedLang('Atlas'), null)
+  f.deliver('term_1', answerMail(id, 'Orion', '1 2 3'))
+  await tick()
+  assert.equal(answers[0].answer.asked, 'es')
+  await mailbox.dispose()
+})
+
 test('#1 held answers are forgotten after HOLD_MS', async () => {
   let now = 0
   const { f, mailbox, journal } = setup({ now: () => now })

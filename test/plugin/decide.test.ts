@@ -1,5 +1,6 @@
 // Saying no (hold Circle), stopping the agent (hold Options) and going through the questions.
 import { assert, test } from 'orca/testing'
+import type { FakeChats } from '../unit/chats.ts'
 import { isSend, nextPress, question, refused, sends, settle, sleep, withWalkie } from './harness.ts'
 
 const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
@@ -143,6 +144,7 @@ test('9: it asks in the language of the chat, on the server of the bot, in the c
   const nova = { name: 'Nova', id: 'b-nova', specialty: 'Ayuda con las plantas del jardín', server: { name: 'Studio', on: 'studio' } }
   const cli = (args: string[]) => (args[1] === 'chats' ? ok({ chats: [{ id: 'n-home', title: 'Home', home: true }, { id: 'n-2', title: 'Las rosas del jardín' }] }) : args[0] === 'agent' && args[1] === 'show' ? agent('chat', 'working') : undefined)
   await withWalkie({ bots: [nova], cli }, async (w) => {
+    w.chats.type('n-2', 'Regá las rosas')
     await w.show()
     w.tap('r2')
     await settle()
@@ -155,6 +157,30 @@ test('9: it asks in the language of the chat, on the server of the bot, in the c
     assert.match(asked?.[3] ?? '', /frená lo que estás haciendo/)
     assert.deepEqual(asked?.slice(4, 7), ['--now', '--environment', 'studio'])
   })
+})
+
+test('9: the language to ask in is that of the last thing the person said in the chat, whatever the bot or other agents write there; else the interface language', async () => {
+  const cli = (args: string[]) => (args[1] === 'chats' ? chats : args[0] === 'agent' && args[1] === 'show' ? agent('chat', 'working') : undefined)
+  const ask = async (fill: (chats: FakeChats) => void, locale = 'en-US') => {
+    let text = ''
+    await withWalkie({ cli }, async (w) => {
+      await w.worker.request('ui.locale', { locale })
+      fill(w.chats)
+      await w.show()
+      w.down('options')
+      await sleep(HOLD)
+      await settle()
+      w.up('options')
+      text = w.calls.find((c) => c[0] === 'agent' && c[1] === 'send')?.[3] ?? ''
+    })
+    return /frená lo que/.test(text) ? 'es' : /Please stop/.test(text) ? 'en' : text
+  }
+  const mail = '──── From: TERM_1\nThis is the report that you asked for.'
+  assert.equal(await ask((c) => { c.type('home-1', 'Contá las sillas de la casa'); c.partial('home-1', 'These are the chairs of the house.') }), 'es', 'the bot wrote in English')
+  assert.equal(await ask((c) => { c.type('home-1', 'Contá las sillas de la casa'); for (const x of [mail, 'Please stop what you are doing now and wait for my next message.', 'ok']) c.type('home-1', x, true) }), 'es', 'mail, an earlier request to stop and an ok tell nothing')
+  assert.equal(await ask((c) => { c.type('home-1', 'Contá las sillas de la casa'); c.type('home-1', 'Now count the tables of the house', true) }, 'es-AR'), 'en', 'the last thing said')
+  assert.equal(await ask((c) => c.type('home-1', '1 2 3'), 'es-AR'), 'es', 'not known: the interface')
+  assert.equal(await ask(() => {}), 'en')
 })
 
 test('9: an agent at rest is sent nothing', async () => {

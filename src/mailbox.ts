@@ -21,6 +21,7 @@
 import { randomUUID } from 'node:crypto'
 import { t, type Lang } from '../panel/i18n.ts'
 import { DEAD_MAILBOX_CODES, UNSURE_CODES, type Mail } from './bots.ts'
+import { clearLang } from './text.ts'
 
 export type MailboxCli = {
   createMailbox(): Promise<string>
@@ -51,7 +52,8 @@ export type PendingRequest = {
   /** How many times it was asked again from a new mailbox. */
   resent?: number
 }
-export type StoredAnswer = { text: string; subject: string; at: number; messageId: string }
+/** `asked`: the language of what the person said, when it is clear; for an answer that does not tell its own. */
+export type StoredAnswer = { text: string; subject: string; at: number; messageId: string; asked?: Lang }
 export type Journal = {
   v: 1
   handle: string | null
@@ -206,6 +208,12 @@ export class Mailbox {
 
   get answers(): Readonly<Record<string, StoredAnswer>> {
     return this.j.answers
+  }
+
+  /** The language of the last message mailed to `bot`, if it is clear: `agent read` shows it as any other mail. */
+  askedLang(bot: string): Lang | null {
+    const sent = [...Object.values(this.j.pending), ...Object.values(this.j.follow ?? {}).map((f) => f.request)]
+    return clearLang(sent.filter((r) => r.bot === bot).sort((a, b) => b.at - a.at)[0]?.body ?? '')
   }
 
   get chats(): Readonly<Record<string, string>> {
@@ -728,7 +736,8 @@ export class Mailbox {
     const answers = (j.follow?.[id]?.answers ?? 0) + 1
     j.follow = { ...j.follow, [id]: { request, at: this.now(), answers } }
     if (answers >= FOLLOW_MAX) delete j.follow[id]
-    const answer: StoredAnswer = { text: m.text.slice(0, MAX_TEXT), subject: m.subject, at: this.now(), messageId: m.messageId }
+    const asked = clearLang(request.body ?? '')
+    const answer: StoredAnswer = { text: m.text.slice(0, MAX_TEXT), subject: m.subject, at: this.now(), messageId: m.messageId, ...(asked ? { asked } : {}) }
     j.answers[request.bot] = answer
     // A question sent to a new dedicated chat tells us that chat's id.
     if (request.chatMode === 'dedicated' && !request.chatId && m.chatId) j.chats[request.bot] = m.chatId

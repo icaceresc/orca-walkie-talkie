@@ -79,8 +79,14 @@ const EN_WORDS = new Set(
     'yes hello thanks done here i').split(' ')
 )
 
-/** Spanish or English, by common words and Spanish-only letters; `unsure` (English unless told) on a tie. */
+/** Spanish or English, by common words and Spanish-only letters, code aside; `unsure` (English unless told) when the text does not tell. */
 export function detectLang(text: string, unsure: Lang = 'en'): Lang {
+  return clearLang(text) ?? unsure
+}
+
+/** As `detectLang`; null when the text does not tell (numbers, a name, only code). */
+export function clearLang(markdown: string): Lang | null {
+  const text = markdown.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, ' ').replace(/`[^`\n]+`/g, ' ')
   const words = text.toLowerCase().match(/[a-záéíóúüñ]+/g) ?? []
   let es = 0
   let en = 0
@@ -89,7 +95,7 @@ export function detectLang(text: string, unsure: Lang = 'en'): Lang {
     if (EN_WORDS.has(w)) en++
   }
   es += 2 * (text.match(/[ñáéíóú¿¡]/gi)?.length ?? 0)
-  return es > en ? 'es' : en > es ? 'en' : unsure
+  return es > en ? 'es' : en > es ? 'en' : null
 }
 
 /**

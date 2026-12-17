@@ -156,6 +156,26 @@ test('5: a long answer is read in its main part first, and Triangle goes on with
   })
 })
 
+test('5: the hint that there is more is in the language of the answer, else in that of what the person said', async () => {
+  const numbers = Array.from({ length: 60 }, (_, i) => `${i + 1}.${i % 5 === 4 ? '\n\n' : ' '}`).join('')
+  const spanish = 'La casa está lista. El techo se arregló el lunes. El jardín necesita agua. La luz de la cocina todavía falla y el electricista viene mañana a las nueve para revisarla.\n\n```\nif this is not the one then return all of the other ones\nfor each of them do it with that and this\n```'
+  const heard = async (said: string, answer: string, locale: string) => {
+    const v = slowVoice()
+    await withWalkie({ voice: v.voice }, async (w) => {
+      await w.worker.request('ui.locale', { locale })
+      await w.show()
+      await w.worker.request('send', { text: said, revision: 1 })
+      w.chats.say('home-Orion', answer)
+      await sleep(80)
+    })
+    return /Hay más: Triángulo sigue\.$/.test(v.spoken[0]) ? 'es' : /There is more: Triangle goes on\.$/.test(v.spoken[0]) ? 'en' : v.spoken[0]
+  }
+  assert.equal(await heard('Escribí los números del uno al sesenta', numbers, 'en-US'), 'es', 'numbers tell nothing')
+  assert.equal(await heard('Write the numbers up to sixty', numbers, 'es-AR'), 'en')
+  assert.equal(await heard('how is the house', spanish, 'en-US'), 'es', 'the answer tells, its code does not')
+  assert.equal(await heard('ok', numbers, 'es-AR'), 'es', 'nothing tells: the interface')
+})
+
 test('5: a reading that was cut starts over, it does not jump to the rest', async () => {
   const v = slowVoice()
   await withWalkie({ voice: v.voice }, async (w) => {

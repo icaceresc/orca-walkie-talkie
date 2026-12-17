@@ -160,8 +160,8 @@ function updateGuide(): void {
   talkLabel.textContent = guide.talk ?? t(lang, 'verb.talk')
   sendLabel.textContent = guide.send ?? t(lang, 'verb.send')
   listenLabel.textContent = guide.listen ?? t(lang, 'verb.listen')
-  // The Circle button names the one thing it does now; with nothing to do it says nothing and is off.
-  cancelLabel.textContent = guide.cancel ?? ''
+  // The Circle button names the one thing it does now; with nothing to do it is off, like Triangle.
+  cancelLabel.textContent = guide.cancel ?? t(lang, 'verb.cancel')
   hintCircleText.textContent = guide.cancel ? guide.cancel.toLowerCase() : ''
   hintCircle.style.visibility = guide.cancel ? 'visible' : 'hidden'
   askHint.dataset.draft = input.hasText && !input.aside ? 'true' : 'false'

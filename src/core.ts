@@ -350,7 +350,7 @@ export class WalkieCore {
   private dictating = false
   private deferred: { text: string; lang: Lang; bot: string | null; voiceBot: string | null; valid?: () => boolean }[] = []
   /** Answers that arrived while the owner dictated: read, with the then-current naming, afterwards. */
-  private deferredAnswers: { bot: string; text: string }[] = []
+  private deferredAnswers: { bot: string; text: string; asked?: Lang }[] = []
   private pollTimer: Timer | null = null
   private botsTimer: Timer | null = null
   private againTimer: Timer | null = null
@@ -1369,7 +1369,7 @@ export class WalkieCore {
     this.log(`answer from ${bot} (${answer.messageId}, ${answer.text.length} chars)`)
     this.changed()
     for (const listener of [...this.arrivals]) listener(bot)
-    if (this.settings.autoRead) void this.read(bot, bot !== this.selected, answer.last ?? answer.text)
+    if (this.settings.autoRead) void this.read(bot, bot !== this.selected, answer.last ?? answer.text, answer.asked)
     // The answer may carry a new question for the owner.
     void this.refreshAsk(bot)
   }
@@ -1379,19 +1379,19 @@ export class WalkieCore {
   /**
    * Reads an answer: `text` (the one that just arrived) or, for Listen, the bot's last answer.
    * `named` starts with the bot's name (an answer from another bot). A long one is read in its main
-   * part; the rest waits for Triangle.
+   * part; the rest waits for Triangle. `asked`: the language of what `text` answers.
    */
-  read(bot: string, named = false, text?: string): Promise<unknown> {
+  read(bot: string, named = false, text?: string, asked?: Lang): Promise<unknown> {
     if (this.dictating && text !== undefined) {
-      this.deferredAnswers.push({ bot, text })
+      this.deferredAnswers.push({ bot, text, asked })
       if (this.deferredAnswers.length > DEFERRED_MAX) this.deferredAnswers.shift()
       return Promise.resolve()
     }
     const last = this.answerOf(bot)
     const full = text ?? last?.last ?? last?.text
     if (!full) return Promise.resolve()
-    // A text with no clear language is read in the interface language (the owner's).
-    const lang = detectLang(full, this.ui)
+    // A text with no clear language is read in the one the person spoke, else in the interface's: the voice and the hint that there is more.
+    const lang = detectLang(full, (text === undefined ? last?.asked : asked) ?? this.ui)
     const { lead, rest } = leadOf(speakable(full, lang))
     if (rest) this.rest[bot] = { text: rest, lang }
     else delete this.rest[bot]
@@ -1509,7 +1509,7 @@ export class WalkieCore {
     this.deferred = []
     this.deferredAnswers = []
     for (const item of waiting) void this.say(item.text, item.lang, item.bot, item.voiceBot, item.valid)
-    for (const item of answers) void this.read(item.bot, item.bot !== this.selected, item.text)
+    for (const item of answers) void this.read(item.bot, item.bot !== this.selected, item.text, item.asked)
     this.changed()
   }
 
@@ -2002,6 +2002,7 @@ export class WalkieCore {
       if (!id) throw new Error(t(this.ui, 'err.noChat'))
       if (this.stopping.has(id)) return { outcome: 'asked', bot: name }
       this.stopping.add((chatId = id))
+      const heard = this.turns.heard(id, ...server)
       const agent = await agentPlace.call(this.deps.cli, id, ...server)
       // Nothing is sent to an agent at rest: it would start a turn.
       if (agent.state !== 'working') return { outcome: 'idle', bot: name }
@@ -2011,7 +2012,7 @@ export class WalkieCore {
         return { outcome: (await this.seenStopped(() => look(id), STOP_CHECK_MS, STOP_WAIT_MS)) ? 'stopped' : 'unconfirmed', bot: name }
       }
       if (!steer) return { outcome: 'unsupported', bot: name }
-      await steer.call(this.deps.cli, id, t(this.chatLang(bot), 'say.pleaseStop'), ...server)
+      await steer.call(this.deps.cli, id, t((await heard) ?? this.mailbox.askedLang(bot) ?? this.ui, 'say.pleaseStop'), ...server)
       watching = true
       void this.seenStopped(() => look(id), ASKED_CHECK_MS, ASKED_WAIT_MS).then((stopped) => {
         this.stopping.delete(id)
@@ -2033,12 +2034,6 @@ export class WalkieCore {
       await (this.deps.sleep ?? sleep)(every)
     }
     return false
-  }
-
-  /** The language the chat of `bot` is in: of its last answer, else of its title or the bot's description. */
-  private chatLang(bot: string): Lang {
-    const said = this.answerOf(bot)?.text || this.chatPick[bot]?.title || this.find(bot)?.specialty || ''
-    return detectLang(said, this.ui)
   }
 
   /**

@@ -1826,9 +1826,11 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
   .status-hint { font-size: 10.5px; padding: 0 2px; }
   .answer { font-size: 15.5px; padding: 10px 11px; }
   textarea { font-size: 14px; min-height: 42px; padding: 8px 10px; }
-  .pad button { min-height: 40px; padding: 5px 6px; font-size: 12.5px; gap: 5px; }
   .glyph { min-width: 22px; height: 22px; }
   .hints { font-size: 11px; gap: 4px 8px; }
+  /* The sidebar's usual width: the name of a button takes two lines rather than being cut. */
+  .pad button { min-height: 40px; padding: 4px 3px; gap: 4px; font-size: 12px; letter-spacing: 0; }
+  .pad button > span:last-child { white-space: normal; line-height: 1.1; }
 }
 
 @media (max-height: 660px) {
@@ -1981,16 +1983,21 @@ main[data-phase='error'] .steps li span:not(.step-chip) {
   list-style: none;
   overflow-y: auto;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* Two columns only where each one holds a button and its words. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 6px 10px;
-  align-content: center;
+  align-content: safe center;
   font-size: 12.5px;
   line-height: 1.25;
   color: var(--fg-soft);
 }
 .guide[hidden], .answer[hidden] { display: none; }
-.guide li { display: grid; grid-template-columns: 50px 1fr; gap: 6px; align-items: baseline; }
+.guide li { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 6px; align-items: baseline; }
 .guide .hint-glyph { text-align: center; font-weight: 650; white-space: nowrap; }
+@media (max-width: 295px) {
+  .guide { gap: 4px 8px; padding: 0; font-size: 11.5px; line-height: 1.2; }
+  .guide li { grid-template-columns: 44px minmax(0, 1fr); gap: 4px; }
+}
 
 /* Who the words in the box are for, when it is not what is on screen. */
 .draft-for {

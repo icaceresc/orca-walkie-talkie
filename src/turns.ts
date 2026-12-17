@@ -12,6 +12,8 @@
 import { UNSURE_CODES, type ChatEntry, type ChatRead, type TurnWait } from './bots.ts'
 import type { Aim } from './box.ts'
 import { sleep, type StorePort, type StoredAnswer } from './mailbox.ts'
+import { t, type Lang } from '../panel/i18n.ts'
+import { clearLang } from './text.ts'
 
 export type TurnsCli = {
   /** Answers the request id. `request`: the id of an earlier try, which is only repeated, never sent twice. */
@@ -131,6 +133,19 @@ export function textsAfter(read: ChatRead, turn: Pick<Turn, 'text' | 'chat'>): T
   return got
 }
 
+/** Mail of other agents gets into a chat as if the person wrote it, with this header. */
+const MAIL = /^─+ From: /
+/** The language of the last thing the person said that tells one; null: nothing there does. */
+export function personLang(read: ChatRead): Lang | null {
+  for (const { e } of messages(read).reverse()) {
+    // What this plugin says by itself is not the person's.
+    if (e.role !== 'user' || MAIL.test(e.text) || same(e.text, t('en', 'say.pleaseStop')) || same(e.text, t('es', 'say.pleaseStop'))) continue
+    const lang = clearLang(e.text)
+    if (lang) return lang
+  }
+  return null
+}
+
 /** Why Orca lost track of a message for good. */
 const GONE: ReadonlySet<string> = new Set(['removed', 'edited', 'session_gone'])
 /** What a bot writes when it has nothing to say to who wrote to it. */
@@ -199,6 +214,13 @@ export class Turns {
   async place(id: string, on?: string): Promise<Place> {
     const at = this.now()
     return { id, ...(on ? { on } : {}), tail: tailOf(await this.cli.readChat(id, READ_MAX, on)), at }
+  }
+
+  /** The language the person last spoke in a chat: as it reads now, else as last sent there from here. */
+  async heard(id: string, on?: string): Promise<Lang | null> {
+    const read = await this.cli.readChat(id, READ_MAX, on).catch(() => null)
+    const sent = this.recent.filter(({ turn }) => turn.chat.id === id).map(({ turn }) => clearLang(turn.text))
+    return (read && personLang(read)) ?? sent.filter(Boolean).at(-1) ?? null
   }
 
   /** `chat` as the place of `text`: equal messages sent before it that were still in the queue when the chat was read are not it. */
@@ -299,14 +321,15 @@ export class Turns {
       // Somebody else's turn is already going on and nothing was written before it.
       const none = !texts.length && behind.length > 0
       if (found && !closed && !none) this.follow[t.chat.id] = { turn: t, texts: texts.length, at: this.now() }
-      this.end(t, () => this.tell(t, written(texts)))
+      this.end(t, () => this.tell(t, written(texts), read))
     }
   }
 
-  private tell(turn: Turn, texts: string[]): void {
+  private tell(turn: Turn, texts: string[], read: ChatRead): void {
     if (!texts.length) return this.events.silent(turn.bot)
     const text = texts.join('\n\n')
-    const answer: TurnAnswer = { text, subject: '', at: this.now(), messageId: turn.key, chatId: turn.chat.id, ...(texts.length > 1 ? { last: texts.at(-1)! } : {}) }
+    const asked = clearLang(turn.text) ?? personLang(read)
+    const answer: TurnAnswer = { text, subject: '', at: this.now(), messageId: turn.key, chatId: turn.chat.id, ...(texts.length > 1 ? { last: texts.at(-1)! } : {}), ...(asked ? { asked } : {}) }
     this.kept[turn.bot] = answer
     void this.save()
     this.events.answer(turn.bot, answer)
@@ -341,7 +364,7 @@ export class Turns {
       if (closed || !found) delete this.follow[id]
       else if (texts.length > f.texts) Object.assign(f, { texts: texts.length, at: this.now() })
       if (closed || !found || more.length) void this.save()
-      if (more.length) this.tell(f.turn, more)
+      if (more.length) this.tell(f.turn, more, read)
     } catch (error) {
       this.log(`chat ${id} unreadable: ${(error as Error).message}`)
     }
