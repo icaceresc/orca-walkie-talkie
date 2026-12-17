@@ -88,17 +88,20 @@ question only when the answer can be sent to the chat where it was asked. The D-
 while the panel is closed (or hidden), so it never gets in the way in a game; with the panel open
 it acts like the other buttons.
 
-### While the overlay is open, the game does not hear the controller
+### The controller and the game behind the overlay
 
-With the overlay open over a game, a button pressed on the panel would also reach the game. So,
-only while the overlay is open, the plugin hides DSX's virtual Xbox 360 pad from the game with
+**A game that already had the controller open keeps hearing the buttons while the overlay is open:
+pause it first.** An optional setting hides the controller only from programs that open it meanwhile.
+
+With the overlay open over a game, a button pressed on the panel would also reach the game. With
+the setting on, and only while the overlay is open, the plugin hides DSX's virtual Xbox 360 pad with
 [HidHide](https://github.com/nefarius/HidHide), and shows it again when the overlay closes (also at
 the next start, if Orca was closed in between). Nothing is changed for good in DSX or HidHide.
 Limits: it needs HidHide installed with its hiding switched on (otherwise it does nothing and the
 game keeps the controller). Tried live with a program that is not in HidHide's list: one that opens
 the pad while the overlay is open finds no controller, and gets it back when the overlay closes; but
 a program that already had the pad open before the overlay opened keeps reading it (Windows keeps
-its open handle), so a game that is already running may still hear the buttons. A pad that does not
+its open handle), so a game that is already running still hears the buttons. A pad that does not
 go through DSX's virtual pad is not hidden, and neither is a real Xbox controller (it has the same
 vendor and product ids, so the plugin asks Windows whether each pad hangs off DSX's virtual USB hub
 and hides only the ones that do). It is **off by default**: the setting **Controller while the

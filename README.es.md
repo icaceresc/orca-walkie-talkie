@@ -88,17 +88,20 @@ Cruz responde la pregunta de un bot solo si la respuesta puede enviarse al chat 
 cruceta no hace nada con el panel cerrado (u oculto), así que nunca molesta en un juego; con el
 panel abierto actúa como los demás botones.
 
-### Con la capa abierta, el juego no oye el mando
+### El mando y el juego detrás de la capa
 
-Con la capa abierta sobre un juego, un botón apretado en el panel llegaría también al juego. Por
-eso, solo mientras la capa está abierta, el plugin oculta al juego el mando virtual Xbox 360 de DSX
+**Un juego que ya tenía el mando abierto sigue oyendo los botones mientras la capa está abierta:
+conviene pausarlo antes.** Un ajuste opcional oculta el mando solo a los programas que lo abran en ese rato.
+
+Con la capa abierta sobre un juego, un botón apretado en el panel llegaría también al juego. Con
+el ajuste activado, y solo mientras la capa está abierta, el plugin oculta el mando virtual Xbox 360 de DSX
 con [HidHide](https://github.com/nefarius/HidHide), y lo vuelve a mostrar al cerrarla (también al
 próximo arranque, si Orca se cerró en el medio). Nada cambia para siempre en DSX ni en HidHide.
 Límites: necesita HidHide instalado y con el ocultamiento activado (si no, no hace nada y el juego
 conserva el mando). Probado en vivo con un programa que no está en la lista de HidHide: el que abre
 el mando con la capa abierta no encuentra ningún mando, y lo recupera al cerrarla; pero un programa
 que ya tenía el mando abierto antes de abrir la capa lo sigue leyendo (Windows conserva su
-descriptor abierto), así que un juego que ya está corriendo puede seguir oyendo los botones. Un
+descriptor abierto), así que un juego que ya está corriendo sigue oyendo los botones. Un
 mando que no pase por el mando virtual de DSX no se oculta, ni tampoco un mando Xbox real (tiene los
 mismos ids de fabricante y producto, así que el plugin le pregunta a Windows si cada mando cuelga del
 hub USB virtual de DSX y oculta solo los que sí). Viene **desactivado**: el ajuste **Mando con la capa
