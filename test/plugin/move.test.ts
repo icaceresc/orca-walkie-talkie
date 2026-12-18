@@ -160,6 +160,47 @@ test('12: in another chat only the questions of that chat are on screen', async 
   })
 })
 
+const TABS = [
+  { id: 'c-home', title: 'Home', lastActivityAt: 1, home: true },
+  { id: 'c-trip', title: 'Trip', lastActivityAt: 5 },
+  { id: 'c-garden', title: 'Garden', lastActivityAt: 8 },
+  { id: 'c-notab', title: 'Old notes', lastActivityAt: 9 }
+]
+const agentList = (...ids: string[]) => ok({ agents: ids.map((orcaSessionId) => ({ orcaSessionId, kind: 'chat' })), truncated: false })
+const tabsCli = (agents: () => RunResult) => (args: string[]) =>
+  args[1] === 'chats' ? ok({ chats: TABS }) : args[0] === 'agent' && args[1] === 'list' ? agents() : undefined
+const step = async (w: Parameters<Parameters<typeof withWalkie>[1]>[0], button: 'l2' | 'r2') => {
+  w.tap(button)
+  await sleep(340)
+  const { chat } = await w.state()
+  return [chat?.title, chat?.index, chat?.total]
+}
+
+test('tabs: R2 goes through Home and the chats agent list names, not every open chat', async () => {
+  await withWalkie({ cli: tabsCli(() => agentList('c-trip', 'c-garden', 'c-of-another-bot')) }, async (w) => {
+    await w.show()
+    assert.deepEqual(await step(w, 'r2'), ['Garden', 1, 3])
+    assert.deepEqual(await step(w, 'r2'), ['Trip', 2, 3])
+    assert.equal((await step(w, 'r2'))[1], 0, 'Home again, which agent list did not name')
+    assert.equal((await w.state()).chat?.home, true)
+  })
+})
+
+test('tabs: when agent list does not answer, only Home, and it says why; the next press asks again', async () => {
+  let down = true
+  await withWalkie({ cli: tabsCli(() => (down ? refused('timeout', 'too slow') : agentList('c-garden'))) }, async (w) => {
+    await w.show()
+    w.tap('r2')
+    await sleep(340)
+    const s = await w.state()
+    assert.deepEqual([s.chat?.home, s.chat?.total], [true, 1])
+    assert.match(s.notice ?? '', /chats.*too slow/i)
+    assert.ok(w.feedback.includes('blocked'))
+    down = false
+    assert.deepEqual(await step(w, 'r2'), ['Garden', 1, 2])
+  })
+})
+
 test('12: when the chats cannot be read it says so and stays where it was', async () => {
   await withWalkie({ cli: (args) => (args[1] === 'chats' ? refused('timeout', 'too slow') : undefined) }, async (w) => {
     await w.show()

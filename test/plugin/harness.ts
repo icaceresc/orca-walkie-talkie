@@ -95,6 +95,13 @@ async function mountWalkie(options: Options = {}) {
     if (verb === 'bot list') return ok({ bots: options.bots ?? [{ name: 'Orion', specialty: 'Design' }, { name: 'Atlas', specialty: 'Finance butler' }] })
     if (verb === 'bot item') return ok({ items: args.includes('Orion') ? world.items : [] })
     if (verb === 'bot chats') return ok({ chats: [homeOf(after(args, '--bot')!)] })
+    // In this made-up Orca every chat that `bot chats` gives has a tab, unless a test says otherwise.
+    if (verb === 'agent list') {
+      const names = (options.bots as { name: string; id?: string }[] | undefined)?.flatMap((b) => [b.name, b.id ?? b.name]) ?? ['Orion', 'Atlas']
+      const lists = await Promise.all(names.map((name) => options.cli?.(['bot', 'chats', '--bot', name, '--json'], runOptions)))
+      const ids = lists.flatMap((l) => (l ? ((JSON.parse(l.stdout).result?.chats ?? []) as { id: string }[]).map((c) => c.id) : []))
+      return ok({ agents: [...new Set(ids)].map((orcaSessionId) => ({ orcaSessionId, kind: 'chat' })), truncated: false })
+    }
     if (verb === 'plugin list') return ok({ plugins: [{ key: 'local.walkie', status: 'running' }] })
     if (verb === 'terminal create') return ok({ terminal: { handle: 'term_mail' } })
     if (verb === 'orchestration send') return ok({ messageId: `msg_${++sends}` })

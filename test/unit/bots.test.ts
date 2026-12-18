@@ -57,6 +57,15 @@ test('lists bots tolerantly', async () => {
   assert.deepEqual(calls[0].args, ['bot', 'list', '--json'])
 })
 
+test('lists the sessions agent list names, on this computer or on a server', async () => {
+  const { run, calls } = fakeRunner(() => ok({ agents: [{ orcaSessionId: 'c-1', kind: 'chat' }, { kind: 'terminal' }, 'junk'], truncated: false }))
+  const cli = new OrcaCli({ run })
+  assert.deepEqual(await cli.listAgentIds(), ['c-1'])
+  await cli.listAgentIds('studio')
+  assert.deepEqual(calls.map((c) => c.args), [['agent', 'list', '--json'], ['agent', 'list', '--environment', 'studio', '--json']])
+  await assert.rejects(new OrcaCli({ run: fakeRunner(() => ok({})).run }).listAgentIds(), { code: 'bad_output' })
+})
+
 test('mailbox commands: create in a resolved workspace, send with --from and stdin, peek and consume', async () => {
   const { run, calls } = fakeRunner((args) => {
     if (args[0] === 'terminal') return live('termcreate')

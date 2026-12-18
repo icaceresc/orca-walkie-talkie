@@ -64,8 +64,14 @@ el idioma en que estén escritas.
 | ○ Círculo, mantenido 0,6 s | tirar el audio | decir que no a la pregunta que se ve |
 | Options, mantenido 0,6 s | frenar al agente | frenar al agente; al de un chat se lo pide |
 | L1 / R1 | bot anterior / siguiente | bot anterior / siguiente |
-| L2 / R2 | nada | chat anterior / siguiente del bot (solo con el panel abierto) |
+| L2 / R2 | nada | chat anterior / siguiente del bot: Home y los que tienen pestaña (solo con el panel abierto) |
 | Touchpad | abrir / cerrar el panel | abrir / cerrar el panel (desde cualquier ventana) |
+
+**Por qué chats pasan L2 y R2.** Primero el chat principal del bot y después los chats que tenés en pestañas,
+no todos los que todavía reciben mensajes. Orca no les da a los plugins la lista de pestañas, así que el plugin
+toma los chats que nombra `orca agent list`. Eso puede no coincidir con tus pestañas: un chat que corre sin
+pestaña también aparece, y puede faltar uno del que Orca no tiene estado. Si `agent list` no responde, queda
+solo el Home Chat y el panel dice por qué.
 
 **Frenar a un agente.** Orca deja que un plugin interrumpa a un agente que corre en una terminal, no
 el chat de un bot. Al agente de un chat se lo pide: si Orca muestra que está trabajando, le manda un mensaje

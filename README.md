@@ -64,8 +64,14 @@ are read in Spanish or English, whichever language they are written in.
 | ○ Circle, held 0.6 s | throw the audio away | say no to the question on screen |
 | Options, held 0.6 s | stop the agent | stop the agent; the one of a chat is asked to stop |
 | L1 / R1 | previous / next bot | previous / next bot |
-| L2 / R2 | nothing | previous / next chat of the bot (only with the panel open) |
+| L2 / R2 | nothing | previous / next chat of the bot: Home and the ones with a tab (only with the panel open) |
 | Touchpad | open / close the panel | open / close the panel (from any window) |
+
+**Which chats L2 and R2 go through.** The bot's main chat first, then the chats you have a tab for, not
+every chat that still takes messages. Orca tells plugins no list of tabs, so the plugin takes the chats
+`orca agent list` names. That can differ from your tabs: a chat that runs without a tab shows too, and one
+that Orca has no status for can be missing. If `agent list` does not answer, only the Home Chat is there and
+the panel says why.
 
 **Stopping an agent.** Orca lets a plugin interrupt an agent that runs in a terminal, not the chat of
 a bot. The agent of a chat is asked to: if Orca shows it working, it gets a short message, in the language
