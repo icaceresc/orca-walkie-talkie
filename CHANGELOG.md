@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- **L2 and R2 go through the chats you have open**, not every chat of the bot that still takes messages: the Home Chat first, then the ones `orca agent list` names, newest first. Orca gives plugins no list of tabs, so a chat that runs without a tab shows too. If `agent list` does not answer, only the Home Chat is there and the panel says why.
+
 ## 1.3.0
 
 The whole conversation from the controller, with no keyboard. It needs Orca 1.4.311 or newer. The DualSense helper did not change: there is nothing to reinstall, and going back to 1.2.7 works with the same one.

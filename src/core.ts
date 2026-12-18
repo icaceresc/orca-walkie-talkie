@@ -200,6 +200,8 @@ export type CliPort = MailboxCli & TurnsCli & {
   listBots(): Promise<BotList>
   /** `server` (here and below): the paired server to ask, with the bot's id as `bot`. */
   listChats(bot: string, server?: string): Promise<Chat[]>
+  /** The sessions `agent list` names on that computer. */
+  listAgentIds(server?: string): Promise<string[]>
   /** The bot's open questions to its owner; absent in fakes that do not ask. */
   listAsks?(bot: string, server?: string): Promise<Ask[]>
   /** What the agent of a chat is doing, and the interrupt of one that runs in a terminal. */
@@ -329,7 +331,7 @@ export class WalkieCore {
   private disposed = false
   /** The chats whose agent was asked to stop and has not yet. */
   private stopping = new Set<string>()
-  /** The open chats of each bot besides its main one, newest first, and when they were read. */
+  /** The chats of each bot that L2 and R2 go through after its main one, and when they were read. */
   private chatLists: Record<string, { at: number; list: Chat[] }> = {}
   /** The chat picked for each bot; absent: its main one. Never saved: opening starts on the main chat. */
   private chatPick: Record<string, { id: string; title: string }> = {}
@@ -1058,11 +1060,14 @@ export class WalkieCore {
     const step: { bot: string; done: Promise<void>; aim?: Aim } = { bot, done: new Promise<void>((r) => (done = r)) }
     this.chatStep = step
     try {
-      const list = await this.openChats(bot)
-      if (!list.length) {
-        this.showNotice(t(this.ui, 'notice.oneChat', { bot: this.nameOf(bot) }))
+      const { list, unseen } = await this.openChats(bot)
+      const failed = unseen && t(this.ui, 'notice.chatsFailed', { bot: this.nameOf(bot), error: unseen.message })
+      // With another chat on screen and nothing else to show, the press still goes back to the main one.
+      if (!list.length && !this.chatPick[bot]) {
+        this.showNotice(failed ?? t(this.ui, 'notice.oneChat', { bot: this.nameOf(bot) }))
         return { moved: false, state: this.state() }
       }
+      if (failed) this.showNotice(failed)
       const n = list.length + 1
       const at = list.findIndex((c) => c.id === this.chatPick[bot]?.id) + 1
       const next = (((at + delta) % n) + n) % n
@@ -1093,15 +1098,27 @@ export class WalkieCore {
     }
   }
 
-  private async openChats(bot: string): Promise<Chat[]> {
+  /**
+   * The chats after the main one: the Home Chat (when it is not the main one), then the ones with a
+   * tab, newest first. Orca tells no plugin which chats have a tab, so it is the ones `agent list`
+   * names. `unseen`: it did not answer, so only Home is here and the next press asks again.
+   */
+  private async openChats(bot: string): Promise<{ list: Chat[]; unseen?: Error }> {
     const known = this.chatLists[bot]
-    if (known && this.now() - known.at < CHATS_FRESH_MS) return known.list
-    const main = this.settings.chat === 'dedicated' ? this.mailbox.chats[bot] : undefined
-    const list = (await this.chatsOf(bot))
-      .filter((c) => !c.closed && (this.settings.chat === 'dedicated' ? c.id !== main : !c.home))
-      .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
-    this.chatLists[bot] = { at: this.now(), list }
-    return list
+    if (known && this.now() - known.at < CHATS_FRESH_MS) return { list: known.list }
+    const dedicated = this.settings.chat === 'dedicated'
+    const main = dedicated ? this.mailbox.chats[bot] : undefined
+    let unseen: Error | undefined
+    const [chats, ids] = await Promise.all([
+      this.chatsOf(bot),
+      this.deps.cli.listAgentIds(this.where(bot)[1]).catch((error: Error) => ((unseen = error), [] as string[]))
+    ])
+    const tabs = new Set(ids)
+    const list = chats
+      .filter((c) => !c.closed && (dedicated ? c.id !== main : !c.home) && (c.home || tabs.has(c.id)))
+      .sort((a, b) => Number(b.home) - Number(a.home) || b.lastActivityAt - a.lastActivityAt)
+    this.chatLists[bot] = { at: unseen ? -Infinity : this.now(), list }
+    return { list, unseen }
   }
 
   /** The panel opens: every bot is on its main chat again. */

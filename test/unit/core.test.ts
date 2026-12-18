@@ -54,6 +54,37 @@ function setup(options: { storage?: Record<string, unknown>; settings?: Record<s
   return { core, f, s, t, voice, spoken, settings, states }
 }
 
+const tabChats = [
+  { id: 'home-Orion', title: 'Home', lastActivityAt: 1, home: true, closed: false },
+  { id: 'c-garden', title: 'Garden', lastActivityAt: 8, home: false, closed: false },
+  { id: 'c-notab', title: 'Old notes', lastActivityAt: 9, home: false, closed: false }
+]
+
+test('tabs: agent list fails while on another chat: the press goes back to Home', async () => {
+  let now = 1_000_000
+  const t = setup({ now: () => now })
+  await t.core.start()
+  t.f.cli.chats.Orion = tabChats
+  t.f.cli.agents = ['c-garden']
+  await t.core.stepChat(1)
+  assert.equal(t.core.state().chat?.title, 'Garden')
+  now += 60_000
+  t.f.cli.agentsError = new FakeCliError('timeout', 'too slow')
+  const r = await t.core.stepChat(1)
+  assert.deepEqual([r.moved, r.state.chat?.home, r.state.chat?.total], [true, true, 1])
+  assert.match(r.state.notice ?? '', /too slow/)
+})
+
+test('tabs: with one Walkie chat per bot, Home comes first after it, with or without a tab', async () => {
+  const t = setup({ settings: { chat: 'dedicated' }, storage: { journal: { v: 1, handle: null, closing: [], pending: {}, held: [], seen: [], answers: {}, chats: { Orion: 'c-walkie' } } } })
+  await t.core.start()
+  t.f.cli.chats.Orion = [...tabChats, { id: 'c-walkie', title: 'Walkie', lastActivityAt: 7, home: false, closed: false }]
+  t.f.cli.agents = ['c-garden']
+  const titles: (string | undefined)[] = []
+  for (let i = 0; i < 3; i++) titles.push((await t.core.stepChat(1)).state.chat?.title)
+  assert.deepEqual(titles, ['Home', 'Garden', 'Walkie'])
+})
+
 test('settings: defaults, and wrong values keep the default', () => {
   assert.deepEqual(readSettings({}), DEFAULT_SETTINGS)
   const s = readSettings({ chat: 'dedicated', engine: 'nope', rate: 20, volume: 'loud', voiceEs: '  ', autoRead: false })

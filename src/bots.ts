@@ -267,6 +267,12 @@ export function parseChats(result: Record<string, Json>): Chat[] {
   })
 }
 
+/** The Orca session ids in an `agent list` answer. */
+export function parseAgentIds(result: Record<string, Json>): string[] {
+  if (!Array.isArray(result.agents)) throw new CliError('bad_output', 'agent list gave no agents')
+  return result.agents.filter(isObject).flatMap((a) => str(a.orcaSessionId) ?? [])
+}
+
 export function parseChatRead(result: Record<string, Json>): ChatRead {
   const entries = (Array.isArray(result.entries) ? result.entries : []).filter(isObject).map((e) => ({ kind: str(e.kind) ?? '', role: str(e.role) ?? '', text: typeof e.text === 'string' ? e.text : '', ...(e.pending === true ? { pending: true } : {}), ...(e.shortened === true ? { shortened: true } : {}) }))
   return { entries, state: str(result.state), limited: result.limited === true }
@@ -329,6 +335,8 @@ export const UNSURE_CODES: ReadonlySet<string> = new Set(['timeout', 'bad_output
 
 /** `agent send` gives up by itself after a minute, and then says under which request: it has to get to say it. */
 const CHAT_SEND_TIMEOUT_MS = 70_000
+/** A press of L2 or R2 waits for `agent list`; it answers in well under a second. */
+const AGENT_LIST_TIMEOUT_MS = 8_000
 
 const at = (server?: string): string[] => (server ? ['--environment', server] : [])
 
@@ -364,6 +372,11 @@ export class OrcaCli {
   /** `server` (here and below): the paired server to ask, with the bot's id; absent, this computer. */
   async listChats(bot: string, server?: string): Promise<Chat[]> {
     return parseChats(await this.call(['bot', 'chats', '--bot', bot, ...at(server)], 'bot chats'))
+  }
+
+  /** The chats and terminal agents Orca shows in its workspaces; a chat it has a tab for is one of them. */
+  async listAgentIds(server?: string): Promise<string[]> {
+    return parseAgentIds(await this.call(['agent', 'list', ...at(server)], 'agent list', { timeoutMs: AGENT_LIST_TIMEOUT_MS }))
   }
 
   /** The questions `bot` has put to its owner and nobody answered (items in "Needs you"). */

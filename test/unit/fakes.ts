@@ -76,6 +76,14 @@ export function fakeCli() {
       log.push('bot list')
       return BOTS
     },
+    /** The sessions `agent list` names; null: every chat above has a tab. */
+    agents: null as string[] | null,
+    agentsError: null as FakeCliError | null,
+    async listAgentIds(): Promise<string[]> {
+      log.push('agent list')
+      if (cli.agentsError) throw cli.agentsError
+      return cli.agents ?? Object.values(cli.chats).flat().map((c) => c.id)
+    },
     async listChats(bot: string): Promise<Chat[]> {
       log.push(`bot chats ${bot}`)
       if (cli.chatsError) throw cli.chatsError
