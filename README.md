@@ -11,7 +11,7 @@ Pick a bot, speak, send, listen: from the keyboard or from a game controller.<br
 Windows · local Whisper · optional DualSense</p>
 
 <p align="center">
-  <a href="https://github.com/icaceresc/orca-walkie-talkie/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/icaceresc/orca-walkie-talkie?sort=semver&style=flat-square&label=version&color=0078D4"></a>
+  <a href="https://github.com/icacerescai/orca-walkie-talkie/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/icacerescai/orca-walkie-talkie?sort=semver&style=flat-square&label=version&color=0078D4"></a>
   <a href="LICENSE"><img alt="MIT license (two files LGPL-3.0-only)" src="https://img.shields.io/badge/license-MIT%20%2B%20LGPL--3.0--only%20(2%20files)-6e7781?style=flat-square"></a>
 </p>
 
@@ -136,10 +136,16 @@ overlay is open** turns it on.
 shows there, or to try it from source:
 
 ```powershell
-git clone https://github.com/icaceresc/orca-walkie-talkie
+git clone https://github.com/icacerescai/orca-walkie-talkie
 cd orca-walkie-talkie
 orca plugin dev load .
 ```
+
+Installed from the catalog before 19 December 2026? Orca has it as `icaceresc.walkie`, from the former
+name of its GitHub account, and treats the new name, `icacerescai.walkie`, as another plugin. Yours keeps
+working, with its settings, but stops getting new versions. To move, uninstall it and install it again
+from the catalog once it shows there under the new name: Orca deletes the old install's settings, so you
+choose them again. The local engines and the DualSense helper stay.
 
 The scripts below (local engines, DualSense helper) are not part of what the catalog installs: run
 them from a clone of this repository (the command above), whichever way you installed the plugin.

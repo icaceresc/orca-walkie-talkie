@@ -11,7 +11,7 @@ Elegí un bot, hablá, enviá, escuchá: con el teclado o con un mando.<br>
 Windows · Whisper local · DualSense opcional</p>
 
 <p align="center">
-  <a href="https://github.com/icaceresc/orca-walkie-talkie/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/icaceresc/orca-walkie-talkie?sort=semver&style=flat-square&label=versi%C3%B3n&color=0078D4"></a>
+  <a href="https://github.com/icacerescai/orca-walkie-talkie/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/icacerescai/orca-walkie-talkie?sort=semver&style=flat-square&label=versi%C3%B3n&color=0078D4"></a>
   <a href="LICENSE"><img alt="Licencia MIT (dos archivos LGPL-3.0-only)" src="https://img.shields.io/badge/licencia-MIT%20%2B%20LGPL--3.0--only%20(2%20archivos)-6e7781?style=flat-square"></a>
 </p>
 
@@ -136,10 +136,17 @@ abierta** lo activa.
 Mientras no aparezca ahí, o para probarlo desde el código:
 
 ```powershell
-git clone https://github.com/icaceresc/orca-walkie-talkie
+git clone https://github.com/icacerescai/orca-walkie-talkie
 cd orca-walkie-talkie
 orca plugin dev load .
 ```
+
+¿Lo instalaste desde el catálogo antes del 19 de diciembre de 2026? Orca lo tiene como `icaceresc.walkie`,
+por el nombre anterior de su cuenta de GitHub, y trata el nombre nuevo, `icacerescai.walkie`, como otro
+plugin. El tuyo sigue funcionando, con sus ajustes, pero deja de recibir versiones nuevas. Para pasarte,
+desinstalalo e instalalo de nuevo desde el catálogo cuando aparezca ahí con el nombre nuevo: Orca borra los
+ajustes de la instalación anterior, así que los elegís otra vez. Los motores locales y el ayudante del
+DualSense quedan.
 
 Los scripts de abajo (motores locales, ayudante del DualSense) no forman parte de lo que instala el
 catálogo: corrélos desde un clon de este repositorio (el comando de arriba), sin importar cómo

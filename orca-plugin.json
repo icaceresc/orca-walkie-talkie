@@ -11,8 +11,8 @@
     "name": "Walkie Talkie for Orca contributors"
   },
   "license": "MIT AND LGPL-3.0-only",
-  "homepage": "https://github.com/icaceresc/orca-walkie-talkie",
-  "repository": "https://github.com/icaceresc/orca-walkie-talkie",
+  "homepage": "https://github.com/icacerescai/orca-walkie-talkie",
+  "repository": "https://github.com/icacerescai/orca-walkie-talkie",
   "engines": {
     "orca": ">=1.4.311"
   },
